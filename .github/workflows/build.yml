@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   firmware:
@@ -26,17 +27,13 @@ jobs:
         run: cp src/secrets.example.h src/secrets.h
       - run: pio run -e ${{ matrix.env }}
 
-      # 新增：只上传 esp32dev 的构建产物
+      # 只上传 esp32dev 的构建产物
       - name: Upload esp32 firmware
         if: matrix.env == 'esp32dev'
         uses: actions/upload-artifact@v4
         with:
           name: esp32-firmware
-          path: |
-            .pio/build/esp32dev/bootloader.bin
-            .pio/build/esp32dev/partitions.bin
-            .pio/build/esp32dev/boot_app0.bin
-            .pio/build/esp32dev/firmware.bin
+          path: .pio/build/esp32dev/*.bin
           if-no-files-found: error
 
   blocklist-tool:
