@@ -1,9 +1,9 @@
 #pragma once
-// Dashboard HTML for the C3 AdBlocker web UI, kept in its own header so the
+// Dashboard HTML for the ESP32 AdBlocker web UI, kept in its own header so the
 // Arduino IDE preprocessor doesn't choke on the inlined markup (issue #6).
 
 const char PAGE[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>C3 AdBlock</title><style>
+<title>ESP32 AdBlock</title><style>
 body{font:14px system-ui,sans-serif;margin:0;background:#0d1117;color:#c9d1d9}
 header{background:#161b22;padding:14px 18px;border-bottom:1px solid #30363d}
 h1{margin:0;font-size:18px}h1 span{color:#3fb950}.wrap{padding:16px;max-width:1000px;margin:auto}
@@ -18,9 +18,9 @@ button{background:#21262d;color:#c9d1d9;border:1px solid #30363d;border-radius:5
 button:hover{background:#30363d}.ban{color:#f85149}input{background:#0d1117;border:1px solid #30363d;color:#c9d1d9;border-radius:5px;padding:6px}
 h2{font-size:14px;color:#8b949e;margin:18px 0 8px}
 </style></head><body>
-<header><h1>🛡️ C3 AdBlock <span id=host></span></h1></header><div class=wrap>
+<header><h1>🛡️ ESP32 AdBlock <span id=host></span></h1></header><div class=wrap>
 <div id=credwarn style="display:none;background:#3b1d1d;border:1px solid #f85149;color:#ffb3ae;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px">
-⚠️ <b>Default credentials in use.</b> WEB_PASS/OTA_PASS in <code>secrets.h</code> are still the placeholder values — anyone can read them in the public repo. Set real values and reflash.
+⚠️ <b>Default credentials in use.</b> WEB_PASS/OTA_PASS are still the placeholder values — anyone can read them in the public repo. Set real values below and reflash.
 </div>
 <div id=blockbar style="display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:12px 14px;background:#161b22;border:1px solid #30363d;border-radius:8px">
 <span id=blockdot style=font-size:20px>🛡️</span><b id=blockstate style=flex:1 data-on=1>Blocking active</b>
@@ -45,6 +45,34 @@ h2{font-size:14px;color:#8b949e;margin:18px 0 8px}
 <div style=margin-bottom:6px><input id=dnsip placeholder="9.9.9.9" size=18>
 <button onclick=saveDns()>Save</button> <button onclick="presetDns('1.1.1.1')">Cloudflare</button> <button onclick="presetDns('94.140.14.14')">AdGuard</button> <button onclick="dnsMode('router')">Use router's DNS</button> <button onclick="dnsMode('reset')">Default (Quad9)</button> <span id=dnsmsg style=color:#8b949e></span></div>
 <div style="color:#8b949e;font-size:12px;margin-bottom:18px">where allowed lookups are forwarded. Keep the default if this box is the <i>backup</i> for a Pi-hole/AdGuard your router hands out &mdash; forwarding there fails exactly when the backup is needed.</div>
+
+<h2>STATIC IP (optional)</h2>
+<div style=margin-bottom:8px>
+  <input id=staticip placeholder="192.168.1.50" size=16> /
+  <input id=staticmask placeholder="255.255.255.0" size=16> /
+  <input id=staticgw placeholder="192.168.1.1" size=16>
+</div>
+<div style=margin-bottom:8px>
+  <input id=staticdns placeholder="223.5.5.5" size=16>
+  <button onclick=saveStaticIP()>Save Static IP</button>
+  <button onclick=clearStaticIP()>Use DHCP</button>
+  <span id=staticmsg style=color:#8b949e></span>
+</div>
+<div style="color:#8b949e;font-size:12px;margin-bottom:18px">
+  Leave blank to use DHCP. Requires reboot to take effect.
+</div>
+
+<h2>ADMIN PASSWORD</h2>
+<div style=margin-bottom:8px>
+  <input id=newweb type=password placeholder="new WEB_PASS (min 8)" size=24>
+  <input id=newota type=password placeholder="new OTA_PASS (min 8)" size=24>
+  <button onclick=savePass()>Change password</button>
+  <span id=passmsg style=color:#8b949e></span>
+</div>
+<div style="color:#8b949e;font-size:12px;margin-bottom:18px">
+  Stored in NVS, overrides <code>secrets.h</code>. Leave a field blank to keep it unchanged. Device reboots after saving.
+</div>
+
 <h2>WIFI</h2>
 <div style=margin-bottom:18px><button onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button></div>
 </div><script>
@@ -75,6 +103,10 @@ if(document.activeElement!=uurl)uurl.value=s.upurl||'';
 if(document.activeElement!=uiv)uiv.value=s.upiv||24;
 if(document.activeElement!=dnsip)dnsip.value=s.dns||'';
 dnsmsg.textContent=s.dnsSource||'';
+if(document.activeElement!=staticip)staticip.value=s.staticIp||'';
+if(document.activeElement!=staticmask)staticmask.value=s.staticMask||'';
+if(document.activeElement!=staticgw)staticgw.value=s.staticGw||'';
+if(document.activeElement!=staticdns)staticdns.value=s.staticDns||'';
 ustat.textContent=s.upstat||'—';}
 function addDom(){let d=dom.value.trim();if(d){fetch('/addblock?d='+encodeURIComponent(d),{headers:CSRF_HDRS}).then(()=>{dom.value='';load()})}}
 ct.addEventListener('click',e=>{if(e.target.classList.contains('ban'))fetch('/ban?ip='+e.target.dataset.ip,{headers:CSRF_HDRS}).then(load)});
@@ -82,6 +114,9 @@ cl.addEventListener('click',e=>{if(e.target.classList.contains('rmbtn'))fetch('/
 function saveUpd(){fetch('/setupdate?u='+encodeURIComponent(uurl.value.trim())+'&h='+(parseInt(uiv.value)||24),{headers:CSRF_HDRS}).then(load)}
 function fetchNow(){ustat.textContent='fetching...';fetch('/fetchnow',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>{ustat.textContent=t;load()})}
 function forgetWifi(){fetch('/forgetwifi',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>alert(t))}
+function saveStaticIP(){let ip=staticip.value.trim(),mask=staticmask.value.trim(),gw=staticgw.value.trim(),dns=staticdns.value.trim();if(!ip||!mask||!gw){alert('IP, mask and gateway are required');return;}staticmsg.textContent='saving...';fetch('/setstaticip?ip='+encodeURIComponent(ip)+'&mask='+encodeURIComponent(mask)+'&gw='+encodeURIComponent(gw)+'&dns='+encodeURIComponent(dns),{headers:CSRF_HDRS}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});staticmsg.textContent='saved, rebooting...';}).catch(e=>{staticmsg.textContent='✗ '+e.message;});}
+function clearStaticIP(){if(!confirm('Use DHCP instead of static IP?'))return;staticmsg.textContent='clearing...';fetch('/clearstaticip',{headers:CSRF_HDRS}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});staticmsg.textContent='saved, rebooting...';}).catch(e=>{staticmsg.textContent='✗ '+e.message;});}
+function savePass(){const w=newweb.value,o=newota.value;if(!w&&!o){alert('enter at least one new password');return;}if(w&&w.length<8){alert('WEB_PASS must be at least 8 characters');return;}if(o&&o.length<8){alert('OTA_PASS must be at least 8 characters');return;}const body=new URLSearchParams();if(w)body.set('web',w);if(o)body.set('ota',o);passmsg.textContent='saving...';fetch('/setpass',{method:'POST',headers:{...CSRF_HDRS,'Content-Type':'application/x-www-form-urlencoded'},body}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});passmsg.textContent='saved, rebooting...';}).catch(e=>{passmsg.textContent='✗ '+e.message;});}
 function saveDns(){let v=dnsip.value.trim();if(!v)return;fetch('/setdns?ip='+encodeURIComponent(v),{headers:CSRF_HDRS}).then(async r=>{if(!r.ok)alert('✗ '+await r.text());load()})}
 function presetDns(ip){dnsip.value=ip;saveDns()}
 function dnsMode(m){fetch('/setdns?'+m+'=1',{headers:CSRF_HDRS}).then(load)}
