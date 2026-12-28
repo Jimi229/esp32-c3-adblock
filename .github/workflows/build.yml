@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   firmware:
     runs-on: ubuntu-latest
@@ -28,6 +31,7 @@ jobs:
       - run: pio run -e ${{ matrix.env }}
 
       # 只上传 esp32dev 的构建产物
+      # 用于 ESP32 rev1.0.0 精简版（4MB Flash，无 PSRAM）烧录
       - name: Upload esp32 firmware
         if: matrix.env == 'esp32dev'
         uses: actions/upload-artifact@v4
@@ -35,6 +39,46 @@ jobs:
           name: esp32-firmware
           path: .pio/build/esp32dev/*.bin
           if-no-files-found: error
+
+  # 发布 ESP32 rev1.0.0 精简版固件到 Release
+  release-esp32-mini:
+    name: Release ESP32 rev1.0.0 Mini
+    needs: firmware
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/esp32-')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download esp32 firmware artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: esp32-firmware
+          path: release-artifacts/esp32
+
+      - name: List downloaded files
+        run: ls -la release-artifacts/esp32/
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/esp32-') && github.ref_name || format('esp32-mini-{0}', github.run_number) }}
+          name: ESP32 rev1.0.0 精简版 (4MB Flash) ${{ startsWith(github.ref, 'refs/tags/esp32-') && github.ref_name || format('build-{0}', github.run_number) }}
+          body: |
+            ## ESP32 rev1.0.0 精简版（4MB Flash，无 PSRAM）
+
+            适用于标准 ESP32（DevKit / WROOM，4MB Flash）的 DNS AdBlock 固件。
+
+            ### 文件与烧录偏移
+            | 文件 | 偏移 |
+            | :--- | :--- |
+            | `bootloader.bin` | `0x1000` |
+            | `partitions.bin` | `0x8000` |
+            | `firmware.bin` | `0x10000` |
+
+            ### 烧录提示
+            - 首次烧录建议先执行 `erase_flash`，避免旧分区表/旧配置残留。
+            - 该版本不包含 `littlefs.bin`，设备启动后请通过仪表盘 **Blocklist → Upload / Remote auto-update** 获取拦截列表。
+            - 默认认证凭据来自 `secrets.example.h`，正式使用前请自行编译修改 `WEB_PASS` / `OTA_PASS`。
+          files: release-artifacts/esp32/*.bin
+          generate_release_notes: false
 
   blocklist-tool:
     runs-on: ubuntu-latest
