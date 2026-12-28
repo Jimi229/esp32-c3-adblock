@@ -1,4 +1,4 @@
-// C3 AdBlock — DNS sinkhole + web dashboard for the ESP32-C3 (no PSRAM).
+// ESP32 AdBlock — DNS sinkhole + web dashboard for the ESP32-C3 / classic ESP32 (no PSRAM).
 // Blocklist = sorted 40-bit FNV-1a hashes in flash, binary-searched.
 // Dashboard at http://c3adblock.local : per-client stats, system info,
 // ban clients, add custom block domains. All control state persisted to flash.
@@ -10,14 +10,14 @@
 #include <ArduinoOTA.h>        // network firmware flashing (pio run over wifi)
 #include <DNSServer.h>         // captive-portal catch-all DNS
 #if defined(ESP8266)
-  #include <ESP8266WiFi.h>         // the ESP8266 core has no WiFi.h
-  #include <ESP8266WebServer.h>    // the ESP8266 core has no WebServer.h
-  #include <ESP8266HTTPClient.h>   // the ESP8266 core has no HTTPClient.h
+  #include <ESP8266WiFi.h>
+  #include <ESP8266WebServer.h>
+  #include <ESP8266HTTPClient.h>
   #include <ESP8266mDNS.h>
-  #include <Updater.h>             // firmware OTA (the ESP8266 core ships Updater.h, not Update.h)
-  #include "prefs_shim.h"          // EEPROM-backed stand-in for the NVS "Preferences" API
-  typedef ESP8266WebServer WebServer;   // the ESP8266 class carries a different name
-  #define UPDATE_SIZE_UNKNOWN ((size_t)0xFFFFFFFF)   // the ESP8266 Updater.h doesn't define it
+  #include <Updater.h>
+  #include "prefs_shim.h"
+  typedef ESP8266WebServer WebServer;
+  #define UPDATE_SIZE_UNKNOWN ((size_t)0xFFFFFFFF)
 #else
   #include <WiFi.h>
   #include <WebServer.h>
@@ -44,20 +44,14 @@ static const uint16_t DNS_PORT = 53;
 static const char* BLOCKLIST_PATH = "/blocklist.bin";
 static const int HASH_BYTES = 5;
 static const uint64_t HASH_MASK = (1ULL << (HASH_BYTES * 8)) - 1;
-// Overridable from build_flags (see platformio.ini): the ESP8266 gets a 1 MB app slot
-// and ~80 KB of RAM, so it runs with a smaller index, cache and client/custom tables.
 #ifndef INDEX_ENTRIES
 #define INDEX_ENTRIES 4096   // 20 KB first-level flash index
 #endif
 #ifndef CACHE_SIZE
 #define CACHE_SIZE 256       // must be power of 2
 #endif
-// MAX_RANGE must stay >= ceil(numHashes / INDEX_ENTRIES): inFlash() clamps the bucket
-// it scans to MAX_RANGE hashes, so a smaller MAX_RANGE silently misses hashes that
-// land in an overfull bucket. The default 112,556-domain list over INDEX_ENTRIES
-// buckets is ~110 hashes/bucket, so MAX_RANGE=256 has headroom.
 #ifndef MAX_RANGE
-#define MAX_RANGE 256        // max hashes per index bucket (fine up to ~1M hashes; flash holds far fewer)
+#define MAX_RANGE 256        // max hashes per index bucket
 #endif
 
 // ---- globals ----
@@ -65,7 +59,7 @@ WiFiUDP dnsServer, upstreamCli;
 WebServer web(80);
 File blocklist;
 uint32_t numHashes = 0, totalBlocked = 0, totalAllowed = 0;
-uint8_t buf[1536];   // fits any non-fragmented UDP reply (EDNS answers can exceed 512)
+uint8_t buf[1536];   // fits any non-fragmented UDP reply
 
 // first-level flash index (sorted sample hashes) + small direct-mapped cache
 static uint8_t blIndex[INDEX_ENTRIES][HASH_BYTES];
@@ -89,7 +83,7 @@ static const int MAX_BAN = 32;
 uint32_t bannedIP[MAX_BAN]; int numBanned = 0;
 
 // remote blocklist auto-update
-String updateUrl = "";              // URL of a prebuilt blocklist.bin (e.g. GitHub release asset)
+String updateUrl = "";              // URL of a prebuilt blocklist.bin
 uint32_t updateIntervalH = 24;      // hours between auto-fetches
 uint32_t lastCheckMs = 0;
 String updateStatus = "never";
@@ -97,16 +91,89 @@ String updateStatus = "never";
 // WiFi provisioning (captive portal)
 Preferences prefs;
 DNSServer   dnsPortal;
-String      portalOpts;             // <option> list of scanned networks, built once at portal start
+String      portalOpts;             // <option> list of scanned networks
 
-// blocking pause (Pi-hole-style "disable for a while")
+// static IP configuration (persisted in NVS namespace "net")
+static bool staticIpEnabled = false;
+static IPAddress staticIp, staticMask, staticGw, staticDns;
+
+// runtime admin passwords (NVS "auth" namespace overrides secrets.h)
+static String webPass;
+static String otaPass;
+
+// blocking pause
 bool     blockingOn = true;
-uint32_t resumeAt   = 0;            // millis() to auto-resume; 0 = paused indefinitely / not paused
+uint32_t resumeAt   = 0;
+
+// ---------- static IP helpers ----------
+static bool loadStaticIpConfig() {
+  prefs.begin("net", true);
+  String ip   = prefs.getString("ip", "");
+  String mask = prefs.getString("mask", "");
+  String gw   = prefs.getString("gw", "");
+  String dns  = prefs.getString("dns", "");
+  prefs.end();
+  if (ip.length() && mask.length() && gw.length()) {
+    if (staticIp.fromString(ip) && staticMask.fromString(mask) && staticGw.fromString(gw)) {
+      if (dns.length()) staticDns.fromString(dns);
+      else              staticDns = staticGw;
+      staticIpEnabled = true;
+      return true;
+    }
+  }
+  staticIpEnabled = false;
+  return false;
+}
+
+static void saveStaticIpConfig(const IPAddress& ip, const IPAddress& mask,
+                               const IPAddress& gw, const IPAddress& dns) {
+  prefs.begin("net", false);
+  prefs.putString("ip", ip.toString());
+  prefs.putString("mask", mask.toString());
+  prefs.putString("gw", gw.toString());
+  prefs.putString("dns", dns.toString());
+  prefs.end();
+  staticIp = ip;
+  staticMask = mask;
+  staticGw = gw;
+  staticDns = dns;
+  staticIpEnabled = true;
+}
+
+static void clearStaticIpConfig() {
+  prefs.begin("net", false);
+  prefs.clear();
+  prefs.end();
+  staticIpEnabled = false;
+}
+
+static void applyStaticIpConfig() {
+  if (!staticIpEnabled) return;
+  IPAddress dns = staticDns;
+  if ((uint32_t)dns == 0) dns = staticGw;
+  if (WiFi.config(staticIp, staticGw, staticMask, dns)) {
+    Serial.printf("WiFi: static IP %s/%s gw %s dns %s\n",
+                  staticIp.toString().c_str(), staticMask.toString().c_str(),
+                  staticGw.toString().c_str(), dns.toString().c_str());
+  } else {
+    Serial.println("WiFi: static IP config failed, continuing with DHCP");
+  }
+}
+
+// ---------- runtime password helpers ----------
+static void loadPasswords() {
+  webPass = WEB_PASS;
+  otaPass = OTA_PASS;
+  prefs.begin("auth", true);
+  String w = prefs.getString("web", "");
+  String o = prefs.getString("ota", "");
+  prefs.end();
+  if (w.length()) webPass = w;
+  if (o.length()) otaPass = o;
+}
 
 // ---------- platform shims ----------
 #if defined(ESP8266)
-// The ESP8266EX has no internal temperature sensor. Same name/signature as the ESP32
-// core's temperatureRead() so the stats JSON is identical on both boards.
 static float temperatureRead() { return 0.0f; }
 #endif
 
@@ -174,9 +241,6 @@ static bool inFlash(uint64_t h) {
 
 static bool inCustom(uint64_t h) { for (int i = 0; i < numCustom; i++) if (customHash[i] == h) return true; return false; }
 
-// Only flash results are cached: the flash list only changes via reopenBlocklist(), which
-// rebuilds the index and clears the cache. Custom domains change at runtime, so they're
-// checked uncached (a short linear scan) to avoid serving stale answers.
 static bool isBlockedHash(uint64_t h) {
   if (inCustom(h)) return true;
   uint32_t slot = h & (CACHE_SIZE - 1);
@@ -250,7 +314,7 @@ static void getMac(uint32_t ip, uint8_t* mac) {
   for (struct netif* nif = netif_list; nif; nif = nif->next)
     if (etharp_find_addr(nif, &ipa, &eth, &ipret) >= 0 && eth) { memcpy(mac, eth->addr, 6); return; }
 #else
-  (void)ip;   // the ESP8266 exposes no ARP table; clients are identified by IP
+  (void)ip;
 #endif
 }
 static Dev* getClient(uint32_t ip) {
@@ -264,19 +328,10 @@ static Dev* getClient(uint32_t ip) {
 }
 
 // ---------- upstream resolver ----------
-// Allowed lookups are forwarded to one of:
-//   built-in (default) - the compile-time UPSTREAM_IP (Quad9). Independent of the LAN, which
-//                        matters because this box is often the BACKUP for a Pi-hole/AdGuard
-//                        that the router hands out over DHCP; forwarding there would fail
-//                        exactly when the backup is needed.
-//   router             - the DNS the router hands out over DHCP (else the gateway), opt-in.
-//   custom             - an address set on the dashboard.
-// Persisted in /upstream.cfg ("router" or an IPv4 address; absent = built-in).
 enum UpstreamMode { UP_BUILTIN, UP_ROUTER, UP_CUSTOM };
 static UpstreamMode upstreamMode = UP_BUILTIN;
-static IPAddress    upstreamSaved;               // the custom address, when UP_CUSTOM
+static IPAddress    upstreamSaved;
 static const char*  upstreamSource = "built-in";
-// 0.0.0.0 and 255.255.255.255 parse as valid IPv4 but would silently stop all forwarding.
 static bool usableResolver(const IPAddress& ip) { return (uint32_t)ip != 0 && (uint32_t)ip != 0xFFFFFFFF; }
 static void upstreamApply() {
   const IPAddress self = WiFi.localIP();
@@ -321,19 +376,14 @@ static int buildBlocked(int qend, uint16_t qtype) {
   const uint8_t ans[] = {0xC0,0x0C, 0,1, 0,1, 0,0,1,0x2C, 0,4, 0,0,0,0};
   memcpy(buf + qend, ans, sizeof(ans)); return qend + sizeof(ans);
 }
-// Forward to upstream and wait for the reply that actually belongs to THIS query.
-// Issue #10: after one timeout the late reply used to sit in the socket and get relayed
-// to the next client (every answer shifted by one). Now: drain stale datagrams first,
-// send with a fresh random txid, and only accept a reply whose txid, question section,
-// and source address/port match. The client's own txid is restored on the way back.
 static int forwardUpstream(int qlen, int qend) {
-  upstreamCli.flush();                                   // release any half-read buffer
-  while (upstreamCli.parsePacket() > 0) upstreamCli.flush();   // drop stale late replies
+  upstreamCli.flush();
+  while (upstreamCli.parsePacket() > 0) upstreamCli.flush();
   const uint8_t cid0 = buf[0], cid1 = buf[1];
 #if defined(ESP8266)
-  const uint16_t wid = (uint16_t)ESP.random();   // the ESP8266 core's EspClass has random()
+  const uint16_t wid = (uint16_t)ESP.random();
 #else
-  const uint16_t wid = (uint16_t)esp_random();    // ESP32's EspClass has no random()
+  const uint16_t wid = (uint16_t)esp_random();
 #endif
   uint8_t q[260]; int ql = qend - 12;
   const bool haveQ = ql > 0 && ql <= (int)sizeof(q) && qend <= qlen;
@@ -341,12 +391,12 @@ static int forwardUpstream(int qlen, int qend) {
   buf[0] = wid >> 8; buf[1] = wid & 0xFF;
   upstreamCli.beginPacket(upstreamDns, UPSTREAM_PORT); upstreamCli.write(buf, qlen); upstreamCli.endPacket();
   const uint32_t t0 = millis();
-  while (millis() - t0 < 1000) {                         // deadline, not a retry count
+  while (millis() - t0 < 1000) {
     int sz = upstreamCli.parsePacket();
     if (sz <= 0) { delay(1); continue; }
     const bool fromUp = upstreamCli.remoteIP() == upstreamDns && upstreamCli.remotePort() == UPSTREAM_PORT;
     int n = upstreamCli.read(buf, sizeof(buf));
-    upstreamCli.flush();                                 // oversized datagram can't strand rx_buffer
+    upstreamCli.flush();
     if (!fromUp || n < 12 || sz > (int)sizeof(buf)) continue;
     if (buf[0] != (wid >> 8) || buf[1] != (wid & 0xFF)) continue;
     if (haveQ && (n < 12 + ql || memcmp(buf + 12, q, ql) != 0)) continue;
@@ -355,8 +405,6 @@ static int forwardUpstream(int qlen, int qend) {
   }
   return 0;
 }
-// Drain a whole RX burst per call (capped, so web/OTA still get a turn) instead of
-// one packet per loop iteration. Returns true if any query was handled this call.
 static bool handleDns() {
   bool did = false;
   for (int budget = 0; budget < 16; budget++) {
@@ -380,12 +428,6 @@ static bool handleDns() {
 // ---------- web ----------
 static String macStr(const uint8_t* m) { char s[18]; snprintf(s, sizeof(s), "%02x:%02x:%02x:%02x:%02x:%02x", m[0],m[1],m[2],m[3],m[4],m[5]); return String(s); }
 static String jesc(const String& s) { String o; for (char ch : s) { if (ch == '"' || ch == '\\') o += '\\'; o += ch; } return o; }
-// HTML text/attribute escaping for the setup portal. jesc() covers JSON (stats
-// endpoint); the portal builds HTML, and its inputs — a scanned SSID, the
-// submitted WiFi name — are attacker-controllable during provisioning (the
-// portal AP is open, and a nearby attacker can also broadcast an SSID of their
-// choosing). Without escaping both, a crafted SSID/name is reflected script
-// into the setup page, the same class as the dashboard XSS fixed earlier.
 static String htmlEscape(const String& s) {
   String o; o.reserve(s.length());
   for (char ch : s) {
@@ -401,7 +443,7 @@ static String htmlEscape(const String& s) {
   return o;
 }
 
-#include "page.h"   // dashboard HTML (PROGMEM) — see issue #6
+#include "page.h"   // dashboard HTML (PROGMEM)
 
 static void handleStats() {
   uint32_t up = millis() / 1000;
@@ -410,10 +452,14 @@ static void handleStats() {
              ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
              ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
              ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
+             ",\"staticIp\":\"" + (staticIpEnabled ? staticIp.toString() : String("")) + "\"" +
+             ",\"staticMask\":\"" + (staticIpEnabled ? staticMask.toString() : String("")) + "\"" +
+             ",\"staticGw\":\"" + (staticIpEnabled ? staticGw.toString() : String("")) + "\"" +
+             ",\"staticDns\":\"" + (staticIpEnabled ? staticDns.toString() : String("")) + "\"" +
              ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
              ",\"blocking\":" + (blockingOn ? "true" : "false") +
              ",\"resumeIn\":" + (uint32_t)(!blockingOn && resumeAt ? (resumeAt - millis()) / 1000 : 0) +
-             ",\"defcreds\":" + ((strcmp(WEB_PASS, "CHANGE_ME_WEB_PASSWORD") == 0 || strcmp(OTA_PASS, "CHANGE_ME_OTA_PASSWORD") == 0) ? "true" : "false") +
+             ",\"defcreds\":" + ((webPass == "CHANGE_ME_WEB_PASSWORD" || otaPass == "CHANGE_ME_OTA_PASSWORD") ? "true" : "false") +
              ",\"clients\":[";
   for (int i = 0; i < numClients; i++) { Dev& c = clients[i]; IPAddress ip(c.ip);
     j += (i ? "," : ""); j += "{\"ip\":\"" + ip.toString() + "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed + ",\"banned\":" + (c.banned?"true":"false") + "}"; }
@@ -422,24 +468,12 @@ static void handleStats() {
   j += "]}";
   web.send(200, "application/json", j);
 }
-// Upstream shipped every state-changing/OTA endpoint with zero authentication —
-// anyone on the LAN could reflash firmware or rewrite the blocklist. Gate them.
-//
-// Basic Auth alone isn't enough here: these are GET endpoints with side effects,
-// and browsers auto-attach cached Basic Auth credentials to *any* request to an
-// already-authenticated origin — including one triggered by a completely
-// unrelated page the victim's browser visits later (e.g. <img src="http://
-// c3adblock.local/forgetwifi">). That's CSRF, and it defeats the LAN-attacker
-// threat model entirely: the attacker doesn't need network access, just to get
-// the victim's browser to fire one request. A custom header can't be attached
-// by a plain <img>/<form> CSRF vector (only same-origin fetch() can set it, and
-// that's exactly what the dashboard's own JS does), so requiring one blocks the
-// drive-by case without needing TLS, cookies, or a token endpoint.
+
 static const char* CSRF_HEADER = "X-Requested-With";
 static const char* CSRF_VALUE  = "c3-adblock";
 static bool requireAuth() {
   if (web.header(CSRF_HEADER) != CSRF_VALUE) { web.send(403, "text/plain", "missing CSRF header"); return false; }
-  if (web.authenticate(WEB_USER, WEB_PASS)) return true;
+  if (web.authenticate(WEB_USER, webPass.c_str())) return true;
   web.requestAuthentication();
   return false;
 }
@@ -449,12 +483,7 @@ static void handleBan() {
   web.send(200, "text/plain", "ok");
 }
 
-// ---------- blocklist swap (shared by upload + remote fetch) ----------
-// A new list is written to /blocklist.new and only replaces the live list after it
-// validates. If the filesystem has room for both, the live list stays in use the whole
-// time (and survives a bad/truncated download). Only when space is short is the live
-// list freed first; then a rejected download leaves the device fail-open (forwarding,
-// no blocking) until the next good update.
+// ---------- blocklist swap ----------
 static void reopenBlocklist() {
   blocklist = LittleFS.open(BLOCKLIST_PATH, "r");
   numHashes = blocklist ? blocklist.size() / HASH_BYTES : 0;
@@ -467,12 +496,12 @@ static size_t fsFree() {
   return LittleFS.totalBytes() - LittleFS.usedBytes();
 #endif
 }
-static bool swapKeptLive = false;                    // live list still open during this swap?
-static void beginBlocklistSwap(size_t expected) {    // expected = incoming size, 0 if unknown
+static bool swapKeptLive = false;
+static void beginBlocklistSwap(size_t expected) {
   LittleFS.remove("/blocklist.new");
-  if (!expected && blocklist) expected = blocklist.size();   // unknown: assume similar size
-  swapKeptLive = expected && fsFree() > expected + 16384;     // 16 KB littlefs slack
-  if (!swapKeptLive) {                               // no room for both: free the old list
+  if (!expected && blocklist) expected = blocklist.size();
+  swapKeptLive = expected && fsFree() > expected + 16384;
+  if (!swapKeptLive) {
     if (blocklist) blocklist.close();
     numHashes = 0;
     LittleFS.remove(BLOCKLIST_PATH);
@@ -480,9 +509,6 @@ static void beginBlocklistSwap(size_t expected) {    // expected = incoming size
   Serial.printf("[swap] incoming ~%u B, free %u B -> %s\n", (unsigned)expected, (unsigned)fsFree(),
                 swapKeptLive ? "keeping live list during update" : "freed live list first");
 }
-// Valid = non-empty, whole 5-byte entries, complete (if the size was announced), and
-// strictly ascending. The ordering check rejects HTML error pages, other forks' formats
-// and corrupted files, which the old "size % 5 == 0" test let through.
 static bool validBlocklistFile(const char* path, size_t expectSize, String& why) {
   File f = LittleFS.open(path, "r");
   if (!f) { why = "missing"; return false; }
@@ -500,7 +526,7 @@ static bool validBlocklistFile(const char* path, size_t expectSize, String& why)
   }
   f.close(); return true;
 }
-static bool commitNewBlocklist(size_t expectSize, String& why) {   // /blocklist.new -> live
+static bool commitNewBlocklist(size_t expectSize, String& why) {
   bool ok = validBlocklistFile("/blocklist.new", expectSize, why);
   if (ok) {
     if (blocklist) blocklist.close();
@@ -509,13 +535,13 @@ static bool commitNewBlocklist(size_t expectSize, String& why) {   // /blocklist
   } else {
     LittleFS.remove("/blocklist.new");
     Serial.printf("[swap] rejected: %s%s\n", why.c_str(), swapKeptLive ? " (kept current list)" : "");
-    if (swapKeptLive) return false;                  // live list never left; nothing to reopen
+    if (swapKeptLive) return false;
   }
   reopenBlocklist();
   return ok;
 }
 
-// ---------- OTA blocklist update (browser upload) ----------
+// ---------- OTA blocklist update ----------
 static bool upOk = false;
 static String upWhy;
 static bool upAuthOk = false;
@@ -528,10 +554,10 @@ static void handleUpload() {
   HTTPUpload& u = web.upload();
   switch (u.status) {
     case UPLOAD_FILE_START:
-      upAuthOk = web.header(CSRF_HEADER) == CSRF_VALUE && web.authenticate(WEB_USER, WEB_PASS);
+      upAuthOk = web.header(CSRF_HEADER) == CSRF_VALUE && web.authenticate(WEB_USER, webPass.c_str());
       if (!upAuthOk) { Serial.println("[ota] blocklist upload: auth/CSRF check failed"); break; }
 #if defined(ESP8266)
-      upOk = false; beginBlocklistSwap(0);            // size unknown here: estimated from the live list
+      upOk = false; beginBlocklistSwap(0);
 #else
       upOk = false; beginBlocklistSwap(web.clientContentLength());
 #endif
@@ -572,19 +598,14 @@ static bool fetchBlocklist(String url) {
   Serial.printf("[remote] GET %s\n", url.c_str());
   WiFiClientSecure cs;
 #if defined(ESP8266)
-  // ESP8266 BearSSL: allowSelfSignedCerts() accepts ONLY self-signed certs, and
-  // GitHub's release CDN serves a CA-signed chain -> that call would fail the
-  // handshake. setInsecure() exists in this core and skips verification outright,
-  // which is what the ESP32 build does (blocklist isn't secret).
   cs.setInsecure();
-  cs.setBufferSizes(8192, 1024);   // trim BearSSL RAM (core default is 16384/512;
-                                    // 2048 would overflow on a ~4 KB cert record)
+  cs.setBufferSizes(8192, 1024);
 #else
-  cs.setInsecure();                // blocklist isn't secret -> skip cert pinning
+  cs.setInsecure();
 #endif
   WiFiClient cl;
   HTTPClient http; http.setTimeout(20000);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);  // GitHub release -> CDN redirect
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   bool https = url.startsWith("https");
   if (!(https ? http.begin(cs, url) : http.begin(cl, url))) { updateStatus = "begin failed"; return false; }
   int code = http.GET();
@@ -608,7 +629,7 @@ static bool fetchBlocklist(String url) {
   return ok;
 }
 
-// ---------- firmware OTA (browser upload of firmware.bin -> reboot) ----------
+// ---------- firmware OTA ----------
 static bool fwAuthOk = false;
 static void handleFwUpdateDone() {
   if (!fwAuthOk) { web.requestAuthentication(); return; }
@@ -619,14 +640,10 @@ static void handleFwUpdateDone() {
 static void handleFwUpload() {
   HTTPUpload& u = web.upload();
   if (u.status == UPLOAD_FILE_START) {
-    fwAuthOk = web.header(CSRF_HEADER) == CSRF_VALUE && web.authenticate(WEB_USER, WEB_PASS);
+    fwAuthOk = web.header(CSRF_HEADER) == CSRF_VALUE && web.authenticate(WEB_USER, webPass.c_str());
     if (!fwAuthOk) { Serial.println("[fw-ota] auth/CSRF check failed, rejecting flash"); return; }
     Serial.printf("[fw-ota] %s\n", u.filename.c_str());
 #if defined(ESP8266)
-    // The ESP8266 Updater stages the image at (end of sketch space - size) and needs a
-    // real size up front: UPDATE_SIZE_UNKNOWN overflows the sector rounding to 0, which
-    // would stage the image on top of the LittleFS partition. Use the free sketch
-    // space instead, exactly like the core's own WebUpdate example.
     uint32_t sz = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
     if (!Update.begin(sz)) Update.printError(Serial);
 #else
@@ -642,8 +659,7 @@ static void handleFwUpload() {
   } else if (u.status == UPLOAD_FILE_ABORTED) {
     if (!fwAuthOk) return;
 #if defined(ESP8266)
-    Update.end(false);   // the ESP8266 Updater has no abort(): end(false) resets the
-                         // updater state without staging the image
+    Update.end(false);
 #else
     Update.abort();
 #endif
@@ -651,10 +667,7 @@ static void handleFwUpload() {
   }
 }
 
-// ---------- WiFi provisioning (captive portal) ----------
-// Try provisioned NVS creds first, then the compile-time secrets.h creds as a
-// fallback (so the maintainer's own device + source builders keep working). If
-// neither connects, fall through to the config portal.
+// ---------- WiFi provisioning ----------
 static bool hasCreds() {
   prefs.begin("wifi", true); bool nvs = prefs.getString("ssid", "").length() > 0; prefs.end();
   return nvs || (WIFI_SSID && *WIFI_SSID && strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0);
@@ -666,21 +679,23 @@ static bool connectWiFi() {
   prefs.end();
   const char* ssid = ss.length() ? ss.c_str() : WIFI_SSID;
   const char* pass = ss.length() ? pw.c_str() : WIFI_PASS;
-  if (!ssid || !*ssid || strcmp(ssid, "YOUR_WIFI_SSID") == 0) return false;  // unconfigured
+  if (!ssid || !*ssid || strcmp(ssid, "YOUR_WIFI_SSID") == 0) return false;
   Serial.printf("WiFi: connecting to \"%s\"%s\n", ssid, ss.length() ? " (provisioned)" : " (secrets.h)");
-  WiFi.mode(WIFI_STA); WiFi.setSleep(false); WiFi.begin(ssid, pass);
+  WiFi.mode(WIFI_STA); WiFi.setSleep(false);
+  applyStaticIpConfig();
+  WiFi.begin(ssid, pass);
 #if defined(WIFI_TX_POWER) && !defined(ESP8266)
-  WiFi.setTxPower((wifi_power_t)WIFI_TX_POWER);    // e.g. -DWIFI_TX_POWER=WIFI_POWER_8_5dBm
+  WiFi.setTxPower((wifi_power_t)WIFI_TX_POWER);
 #endif
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 30000) { delay(250); Serial.print("."); }
   Serial.println();
 #if CONFIG_IDF_TARGET_ESP32C3 && !defined(WIFI_TX_POWER)
-  // Some C3 SuperMini boards have a badly matched antenna and only work at reduced TX
-  // power (#50). If full power didn't connect, retry once at 8.5 dBm before giving up.
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("WiFi: retrying at 8.5 dBm (C3 SuperMini antenna quirk)");
-    WiFi.disconnect(); delay(200); WiFi.begin(ssid, pass); WiFi.setTxPower(WIFI_POWER_8_5dBm);
+    WiFi.disconnect(); delay(200);
+    applyStaticIpConfig();
+    WiFi.begin(ssid, pass); WiFi.setTxPower(WIFI_POWER_8_5dBm);
     t0 = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) { delay(250); Serial.print("."); }
     Serial.println();
@@ -692,14 +707,11 @@ static bool connectWiFi() {
 static void handlePortalRoot() {
   String html =
     "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>C3 AdBlock setup</title>"
+    "<title>ESP32 AdBlock setup</title>"
     "<body style='font:16px system-ui,sans-serif;max-width:420px;margin:36px auto;padding:0 16px;background:#0d1117;color:#c9d1d9'>"
-    "<h2>&#128737; C3 AdBlock &mdash; WiFi setup</h2>"
+    "<h2>&#128737; ESP32 AdBlock &mdash; WiFi setup</h2>"
     "<p style='color:#8b949e'>Pick your network and enter its password. The device restarts and joins it.</p>"
     "<form method=POST action=/wifisave>"
-    // A real <select> is usable on every phone; the datalist this used to be
-    // renders an affordance in several in-app browsers but no list, so picking
-    // a network looked impossible. Typing the name still covers hidden APs.
     "<select name=s style='width:100%;box-sizing:border-box;padding:11px;margin:6px 0;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9'>" + portalOpts + "</select>"
     "<input name=s2 placeholder='or type the WiFi name' style='width:100%;box-sizing:border-box;padding:11px;margin:6px 0;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9'>"
     "<input name=p type=password placeholder='Password' style='width:100%;box-sizing:border-box;padding:11px;margin:6px 0;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9'>"
@@ -708,8 +720,8 @@ static void handlePortalRoot() {
   web.send(200, "text/html", html);
 }
 static void handleWifiSave() {
-  String ss = web.arg("s2"); ss.trim();          // typed name wins
-  if (!ss.length()) ss = web.arg("s");           // ...otherwise the picked one
+  String ss = web.arg("s2"); ss.trim();
+  if (!ss.length()) ss = web.arg("s");
   String pw = web.arg("p");
   if (!ss.length()) { web.send(400, "text/plain", "missing WiFi name"); return; }
   prefs.begin("wifi", false); prefs.putString("ssid", ss); prefs.putString("pass", pw); prefs.end();
@@ -718,12 +730,7 @@ static void handleWifiSave() {
                              "Reconnect your phone to your normal WiFi, then find the box at <b>c3adblock.local</b>.</body>");
   delay(900); ESP.restart();
 }
-// Never returns — blocks in the portal loop until creds are saved (then reboots).
 static void startConfigPortal() {
-  // Bring the radio up before the first scan. An unconfigured device gets here
-  // straight from connectWiFi() without any WiFi call, and the first scan right
-  // after boot can come back empty - which left the network list with no
-  // entries at all. Start the station, then retry a few times.
   WiFi.mode(WIFI_STA);
   delay(200);
   int n = 0;
@@ -741,32 +748,30 @@ static void startConfigPortal() {
   char ap[24]; snprintf(ap, sizeof(ap), "C3-AdBlock-%02X%02X", mac[4], mac[5]);
   WiFi.mode(WIFI_AP); WiFi.softAP(ap);
 #if !defined(ESP8266)
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);          // the phone is right next to it; also avoids the
-#endif                                         // C3 SuperMini antenna quirk that hides the AP (#50)
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
+#endif
   IPAddress apIP = WiFi.softAPIP();
-  dnsPortal.start(53, "*", apIP);              // catch-all -> phones pop the captive portal
+  dnsPortal.start(53, "*", apIP);
   web.on("/", handlePortalRoot);
   web.on("/wifisave", HTTP_POST, handleWifiSave);
-  web.onNotFound(handlePortalRoot);            // any captive-portal probe -> the form
+  web.onNotFound(handlePortalRoot);
   web.begin();
   Serial.printf("\n[setup] No WiFi. Join open network \"%s\" and a setup page pops up (or http://%s)\n",
                 ap, apIP.toString().c_str());
-  // A configured device that merely failed to join (router rebooting, weak signal) must not
-  // get stuck here: if nobody is using the portal, reboot and retry WiFi every 3 minutes.
   const bool configured = hasCreds();
   uint32_t t0 = millis();
   while (true) {
     dnsPortal.processNextRequest(); web.handleClient(); delay(2);
-    if (WiFi.softAPgetStationNum() > 0) t0 = millis();          // someone is setting it up
+    if (WiFi.softAPgetStationNum() > 0) t0 = millis();
     if (configured && millis() - t0 > 180000UL) { Serial.println("[setup] retrying WiFi"); ESP.restart(); }
   }
 }
 
 void setup() {
   Serial.begin(115200); delay(300);
-  Serial.println("\n[c3-adblock] booting");
+  Serial.println("\n[esp32-adblock] booting");
 #if defined(ESP8266)
-  if (!LittleFS.begin()) Serial.println("LittleFS FAILED");  // ESP8266's begin() takes no args and auto-formats
+  if (!LittleFS.begin()) Serial.println("LittleFS FAILED");
 #else
   if (!LittleFS.begin(true)) Serial.println("LittleFS FAILED");
 #endif
@@ -777,45 +782,47 @@ void setup() {
     buildFlashIndex();
   }
   loadCustom(); loadBanned(); loadUpdateCfg(); upstreamLoad();
+  loadStaticIpConfig();
+  loadPasswords();
   Serial.printf("custom: %d, banned: %d\n", numCustom, numBanned);
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 
-  // Hold BOOT at power-on to wipe saved WiFi and force the setup portal.
 #if defined(ESP8266)
-  const int BOOT_PIN = 0;     // ESP8266 FLASH button (GPIO0)
+  const int BOOT_PIN = 0;
 #elif CONFIG_IDF_TARGET_ESP32C3
-  const int BOOT_PIN = 9;     // C3 BOOT button
+  const int BOOT_PIN = 9;
 #else
-  const int BOOT_PIN = 0;     // classic ESP32 BOOT button (GPIO9 is a flash pin there)
+  const int BOOT_PIN = 0;
 #endif
   pinMode(BOOT_PIN, INPUT_PULLUP);
   if (digitalRead(BOOT_PIN) == LOW) { delay(60);
-    if (digitalRead(BOOT_PIN) == LOW) { prefs.begin("wifi", false); prefs.clear(); prefs.end();
-      Serial.println("[setup] BOOT held -> cleared saved WiFi"); } }
+    if (digitalRead(BOOT_PIN) == LOW) {
+      prefs.begin("wifi", false); prefs.clear(); prefs.end();
+      prefs.begin("net", false);  prefs.clear(); prefs.end();   // also clear static IP
+      Serial.println("[setup] BOOT held -> cleared saved WiFi and static IP");
+    } }
 
-  if (!connectWiFi()) startConfigPortal();   // portal blocks + reboots on save; returns only when connected
+  if (!connectWiFi()) startConfigPortal();
   Serial.printf("WiFi up: %s\n", WiFi.localIP().toString().c_str());
-  upstreamApply();                              // DHCP is up now (matters for "router" mode)
+  upstreamApply();
   Serial.printf("upstream DNS: %s (%s)\n", upstreamDns.toString().c_str(), upstreamSource);
   if (MDNS.begin("c3adblock")) { MDNS.addService("http", "tcp", 80); Serial.println("dashboard: http://c3adblock.local"); }
 
-  if (strcmp(WEB_PASS, "CHANGE_ME_WEB_PASSWORD") == 0 || strcmp(OTA_PASS, "CHANGE_ME_OTA_PASSWORD") == 0)
-    Serial.println("[WARN] secrets.h still has placeholder WEB_PASS/OTA_PASS — those are public "
-                    "(they're in the repo's example file). Set real values before trusting this "
-                    "device on a network you don't fully control.");
+  if (webPass == "CHANGE_ME_WEB_PASSWORD" || otaPass == "CHANGE_ME_OTA_PASSWORD")
+    Serial.println("[WARN] secrets.h still has placeholder WEB_PASS/OTA_PASS — set real values via the dashboard.");
 
   dnsServer.begin(DNS_PORT); upstreamCli.begin(0);
 #if defined(ESP8266)
-  web.collectHeaders(CSRF_HEADER);       // ESP8266's collectHeaders is variadic
+  web.collectHeaders(CSRF_HEADER);
 #else
   { const char* hdrs[] = { CSRF_HEADER }; web.collectHeaders(hdrs, 1); }
-#endif  // needed for requireAuth()'s CSRF check
+#endif
   web.on("/", []() { web.send_P(200, "text/html", PAGE); });
   web.on("/stats.json", handleStats);
   web.on("/ban", handleBan);
   web.on("/addblock", []() { if (!requireAuth()) return; addCustom(web.arg("d")); web.send(200, "text/plain", "ok"); });
   web.on("/unblock", []() { if (!requireAuth()) return; removeCustom(web.arg("d")); web.send(200, "text/plain", "ok"); });
-  web.on("/pause", []() {                    // /pause?s=300  (0 or absent = indefinite)
+  web.on("/pause", []() {
     if (!requireAuth()) return;
     long s = web.hasArg("s") ? web.arg("s").toInt() : 0;
     blockingOn = false; resumeAt = (s > 0) ? millis() + (uint32_t)s * 1000UL : 0;
@@ -824,8 +831,8 @@ void setup() {
   web.on("/resume", []() { if (!requireAuth()) return; blockingOn = true; resumeAt = 0; web.send(200, "text/plain", "resumed"); });
   web.on("/forgetwifi", []() { if (!requireAuth()) return; web.send(200, "text/plain", "cleared — rebooting into setup portal");
     prefs.begin("wifi", false); prefs.clear(); prefs.end(); delay(500); ESP.restart(); });
-  web.on("/upload", HTTP_POST, handleUploadDone, handleUpload);      // blocklist OTA (auth inside handleUpload)
-  web.on("/update", HTTP_POST, handleFwUpdateDone, handleFwUpload);  // firmware OTA (auth inside handleFwUpload)
+  web.on("/upload", HTTP_POST, handleUploadDone, handleUpload);
+  web.on("/update", HTTP_POST, handleFwUpdateDone, handleFwUpload);
   web.on("/fetchnow", []() { if (!requireAuth()) return; fetchBlocklist(updateUrl); web.send(200, "text/plain", updateStatus); });
   web.on("/setupdate", []() {
     if (!requireAuth()) return;
@@ -833,7 +840,7 @@ void setup() {
     if (web.hasArg("h")) { updateIntervalH = web.arg("h").toInt(); if (updateIntervalH < 1) updateIntervalH = 1; }
     saveUpdateCfg(); web.send(200, "text/plain", "ok");
   });
-  web.on("/setdns", []() {               // /setdns?ip=x.x.x.x | ?router=1 | ?reset=1 (built-in)
+  web.on("/setdns", []() {
     if (!requireAuth()) return;
     if (web.hasArg("reset")) upstreamMode = UP_BUILTIN;
     else if (web.hasArg("router")) upstreamMode = UP_ROUTER;
@@ -848,9 +855,59 @@ void setup() {
     Serial.printf("[dns] upstream -> %s (%s)\n", upstreamDns.toString().c_str(), upstreamSource);
     web.send(200, "text/plain", upstreamDns.toString());
   });
+  web.on("/setstaticip", []() {
+    if (!requireAuth()) return;
+    IPAddress ip, mask, gw, dns;
+    if (!ip.fromString(web.arg("ip")) || !mask.fromString(web.arg("mask")) || !gw.fromString(web.arg("gw"))) {
+      web.send(400, "text/plain", "invalid IP/mask/gw"); return;
+    }
+    if ((uint32_t)ip == 0 || (uint32_t)mask == 0 || (uint32_t)gw == 0) {
+      web.send(400, "text/plain", "IP, mask and gateway must be non-zero"); return;
+    }
+    if (((uint32_t)ip & (uint32_t)mask) != ((uint32_t)gw & (uint32_t)mask)) {
+      web.send(400, "text/plain", "IP and gateway are not in the same subnet"); return;
+    }
+    if (web.hasArg("dns") && web.arg("dns").length()) {
+      if (!dns.fromString(web.arg("dns"))) { web.send(400, "text/plain", "invalid DNS"); return; }
+    } else {
+      dns = gw;
+    }
+    saveStaticIpConfig(ip, mask, gw, dns);
+    web.send(200, "text/plain", "ok, rebooting");
+    delay(300);
+    ESP.restart();
+  });
+  web.on("/clearstaticip", []() {
+    if (!requireAuth()) return;
+    clearStaticIpConfig();
+    web.send(200, "text/plain", "ok, rebooting");
+    delay(300);
+    ESP.restart();
+  });
+  web.on("/setpass", HTTP_POST, []() {
+    if (!requireAuth()) return;
+    String nw = web.arg("web");
+    String no = web.arg("ota");
+    if (!nw.length() && !no.length()) { web.send(400, "text/plain", "nothing to change"); return; }
+    if (nw.length() && nw.length() < 8) { web.send(400, "text/plain", "WEB_PASS too short (min 8)"); return; }
+    if (no.length() && no.length() < 8) { web.send(400, "text/plain", "OTA_PASS too short (min 8)"); return; }
+
+    if (nw.length()) webPass = nw;
+    if (no.length()) otaPass = no;
+
+    prefs.begin("auth", false);
+    prefs.putString("web", webPass);
+    prefs.putString("ota", otaPass);
+    prefs.end();
+
+    Serial.println("[auth] passwords updated, rebooting");
+    web.send(200, "text/plain", "ok, rebooting");
+    delay(300);
+    ESP.restart();
+  });
   web.begin();
-  ArduinoOTA.setHostname("c3adblock");   // pio run -t upload --upload-port c3adblock.local
-  ArduinoOTA.setPassword(OTA_PASS);      // network OTA was unauthenticated upstream
+  ArduinoOTA.setHostname("c3adblock");
+  ArduinoOTA.setPassword(otaPass.c_str());
   ArduinoOTA.begin();
   Serial.println("DNS :53 + dashboard :80 + OTA up");
 }
@@ -860,10 +917,10 @@ void loop() {
   web.handleClient();
   bool busy = handleDns();
   if (!blockingOn && resumeAt && (int32_t)(millis() - resumeAt) >= 0) { blockingOn = true; resumeAt = 0; }
-  if (updateUrl.length()) {               // periodic remote blocklist auto-update
+  if (updateUrl.length()) {
     uint32_t now = millis();
-    if (lastCheckMs == 0) lastCheckMs = now;   // skip an immediate fetch on boot
+    if (lastCheckMs == 0) lastCheckMs = now;
     else if (now - lastCheckMs >= updateIntervalH * 3600000UL) { lastCheckMs = now; fetchBlocklist(updateUrl); }
   }
-  if (!busy) delay(1);   // sleep only when idle: full speed under load, cool when quiet
+  if (!busy) delay(1);
 }
