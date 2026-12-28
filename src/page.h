@@ -48,18 +48,18 @@ h2{font-size:14px;color:#8b949e;margin:18px 0 8px}
 
 <h2>STATIC IP (optional)</h2>
 <div style=margin-bottom:8px>
-  <input id=staticip placeholder="192.168.1.50" size=16> /
-  <input id=staticmask placeholder="255.255.255.0" size=16> /
-  <input id=staticgw placeholder="192.168.1.1" size=16>
+  <input id=staticip placeholder="192.168.1.50" size=16 oninput="staticDirty=true"> /
+  <input id=staticmask placeholder="255.255.255.0" size=16 oninput="staticDirty=true"> /
+  <input id=staticgw placeholder="192.168.1.1" size=16 oninput="staticDirty=true">
 </div>
 <div style=margin-bottom:8px>
-  <input id=staticdns placeholder="223.5.5.5" size=16>
+  <input id=staticdns placeholder="223.5.5.5" size=16 oninput="staticDirty=true">
   <button onclick=saveStaticIP()>Save Static IP</button>
   <button onclick=clearStaticIP()>Use DHCP</button>
   <span id=staticmsg style=color:#8b949e></span>
 </div>
 <div style="color:#8b949e;font-size:12px;margin-bottom:18px">
-  Leave blank to use DHCP. Requires reboot to take effect.
+  Only IP is required. Leave mask/gateway blank to use the current DHCP values. Requires reboot.
 </div>
 
 <h2>ADMIN PASSWORD</h2>
@@ -76,6 +76,7 @@ h2{font-size:14px;color:#8b949e;margin:18px 0 8px}
 <h2>WIFI</h2>
 <div style=margin-bottom:18px><button onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button></div>
 </div><script>
+let staticDirty=false;
 function fmt(n){return n.toLocaleString()}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 // A plain <img>/<form> CSRF can't set a custom header, only same-origin fetch()
@@ -103,10 +104,12 @@ if(document.activeElement!=uurl)uurl.value=s.upurl||'';
 if(document.activeElement!=uiv)uiv.value=s.upiv||24;
 if(document.activeElement!=dnsip)dnsip.value=s.dns||'';
 dnsmsg.textContent=s.dnsSource||'';
-if(document.activeElement!=staticip)staticip.value=s.staticIp||'';
-if(document.activeElement!=staticmask)staticmask.value=s.staticMask||'';
-if(document.activeElement!=staticgw)staticgw.value=s.staticGw||'';
-if(document.activeElement!=staticdns)staticdns.value=s.staticDns||'';
+if(!staticDirty && ![staticip,staticmask,staticgw,staticdns].includes(document.activeElement)){
+  staticip.value=s.staticIp||'';
+  staticmask.value=s.staticMask||'';
+  staticgw.value=s.staticGw||'';
+  staticdns.value=s.staticDns||'';
+}
 ustat.textContent=s.upstat||'—';}
 function addDom(){let d=dom.value.trim();if(d){fetch('/addblock?d='+encodeURIComponent(d),{headers:CSRF_HDRS}).then(()=>{dom.value='';load()})}}
 ct.addEventListener('click',e=>{if(e.target.classList.contains('ban'))fetch('/ban?ip='+e.target.dataset.ip,{headers:CSRF_HDRS}).then(load)});
@@ -114,7 +117,7 @@ cl.addEventListener('click',e=>{if(e.target.classList.contains('rmbtn'))fetch('/
 function saveUpd(){fetch('/setupdate?u='+encodeURIComponent(uurl.value.trim())+'&h='+(parseInt(uiv.value)||24),{headers:CSRF_HDRS}).then(load)}
 function fetchNow(){ustat.textContent='fetching...';fetch('/fetchnow',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>{ustat.textContent=t;load()})}
 function forgetWifi(){fetch('/forgetwifi',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>alert(t))}
-function saveStaticIP(){let ip=staticip.value.trim(),mask=staticmask.value.trim(),gw=staticgw.value.trim(),dns=staticdns.value.trim();if(!ip||!mask||!gw){alert('IP, mask and gateway are required');return;}staticmsg.textContent='saving...';fetch('/setstaticip?ip='+encodeURIComponent(ip)+'&mask='+encodeURIComponent(mask)+'&gw='+encodeURIComponent(gw)+'&dns='+encodeURIComponent(dns),{headers:CSRF_HDRS}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});staticmsg.textContent='saved, rebooting...';}).catch(e=>{staticmsg.textContent='✗ '+e.message;});}
+function saveStaticIP(){let ip=staticip.value.trim(),mask=staticmask.value.trim(),gw=staticgw.value.trim(),dns=staticdns.value.trim();if(!ip){alert('IP is required');return;}staticmsg.textContent='saving...';fetch('/setstaticip?ip='+encodeURIComponent(ip)+'&mask='+encodeURIComponent(mask)+'&gw='+encodeURIComponent(gw)+'&dns='+encodeURIComponent(dns),{headers:CSRF_HDRS}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});staticmsg.textContent='saved, rebooting...';}).catch(e=>{staticmsg.textContent='✗ '+e.message;});}
 function clearStaticIP(){if(!confirm('Use DHCP instead of static IP?'))return;staticmsg.textContent='clearing...';fetch('/clearstaticip',{headers:CSRF_HDRS}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});staticmsg.textContent='saved, rebooting...';}).catch(e=>{staticmsg.textContent='✗ '+e.message;});}
 function savePass(){const w=newweb.value,o=newota.value;if(!w&&!o){alert('enter at least one new password');return;}if(w&&w.length<8){alert('WEB_PASS must be at least 8 characters');return;}if(o&&o.length<8){alert('OTA_PASS must be at least 8 characters');return;}const body=new URLSearchParams();if(w)body.set('web',w);if(o)body.set('ota',o);passmsg.textContent='saving...';fetch('/setpass',{method:'POST',headers:{...CSRF_HDRS,'Content-Type':'application/x-www-form-urlencoded'},body}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});passmsg.textContent='saved, rebooting...';}).catch(e=>{passmsg.textContent='✗ '+e.message;});}
 function saveDns(){let v=dnsip.value.trim();if(!v)return;fetch('/setdns?ip='+encodeURIComponent(v),{headers:CSRF_HDRS}).then(async r=>{if(!r.ok)alert('✗ '+await r.text());load()})}
