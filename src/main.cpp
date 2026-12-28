@@ -858,20 +858,34 @@ void setup() {
   web.on("/setstaticip", []() {
     if (!requireAuth()) return;
     IPAddress ip, mask, gw, dns;
-    if (!ip.fromString(web.arg("ip")) || !mask.fromString(web.arg("mask")) || !gw.fromString(web.arg("gw"))) {
-      web.send(400, "text/plain", "invalid IP/mask/gw"); return;
+    if (!ip.fromString(web.arg("ip"))) { web.send(400, "text/plain", "invalid IP"); return; }
+    if ((uint32_t)ip == 0) { web.send(400, "text/plain", "IP must be non-zero"); return; }
+
+    if (web.hasArg("mask") && web.arg("mask").length()) {
+      if (!mask.fromString(web.arg("mask"))) { web.send(400, "text/plain", "invalid mask"); return; }
+    } else {
+      mask = WiFi.subnetMask();   // 留空 -> 使用当前 DHCP 掩码
     }
-    if ((uint32_t)ip == 0 || (uint32_t)mask == 0 || (uint32_t)gw == 0) {
-      web.send(400, "text/plain", "IP, mask and gateway must be non-zero"); return;
+
+    if (web.hasArg("gw") && web.arg("gw").length()) {
+      if (!gw.fromString(web.arg("gw"))) { web.send(400, "text/plain", "invalid gateway"); return; }
+    } else {
+      gw = WiFi.gatewayIP();      // 留空 -> 使用当前 DHCP 网关
     }
-    if (((uint32_t)ip & (uint32_t)mask) != ((uint32_t)gw & (uint32_t)mask)) {
-      web.send(400, "text/plain", "IP and gateway are not in the same subnet"); return;
-    }
+
     if (web.hasArg("dns") && web.arg("dns").length()) {
       if (!dns.fromString(web.arg("dns"))) { web.send(400, "text/plain", "invalid DNS"); return; }
     } else {
       dns = gw;
     }
+
+    if ((uint32_t)mask == 0 || (uint32_t)gw == 0) {
+      web.send(400, "text/plain", "mask/gateway could not be determined"); return;
+    }
+    if (((uint32_t)ip & (uint32_t)mask) != ((uint32_t)gw & (uint32_t)mask)) {
+      web.send(400, "text/plain", "IP and gateway are not in the same subnet"); return;
+    }
+
     saveStaticIpConfig(ip, mask, gw, dns);
     web.send(200, "text/plain", "ok, rebooting");
     delay(300);
