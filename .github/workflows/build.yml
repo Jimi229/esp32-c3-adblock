@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [c3, esp32dev, esp8266]
+        env: [c3, esp32dev]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,7 +31,7 @@ jobs:
       - run: pio run -e ${{ matrix.env }}
 
       # 只上传 esp32dev 的构建产物
-      # 用于 ESP32 rev1.0.0 精简版（4MB Flash，无 PSRAM）烧录
+      # 用于 ESP32 rev1.0.0（4MB Flash，无PSRAM）烧录
       - name: Upload esp32 firmware
         if: matrix.env == 'esp32dev'
         uses: actions/upload-artifact@v4
@@ -40,9 +40,9 @@ jobs:
           path: .pio/build/esp32dev/*.bin
           if-no-files-found: error
 
-  # 发布 ESP32 rev1.0.0 精简版固件到 Release
+  # 发布 ESP32 rev1.0.0固件到 Release
   release-esp32-mini:
-    name: Release ESP32 rev1.0.0 Mini
+    name: Release ESP32 rev1.0.0
     needs: firmware
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/esp32-')
     runs-on: ubuntu-latest
@@ -60,9 +60,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/esp32-') && github.ref_name || format('esp32-mini-{0}', github.run_number) }}
-          name: ESP32 rev1.0.0 精简版 (4MB Flash) ${{ startsWith(github.ref, 'refs/tags/esp32-') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: ESP32 rev1.0.0 (4MB Flash) ${{ startsWith(github.ref, 'refs/tags/esp32-') && github.ref_name || format('build-{0}', github.run_number) }}
           body: |
-            ## ESP32 rev1.0.0 精简版（4MB Flash，无 PSRAM）
+            ## ESP32 rev1.0.0（4MB Flash，无PSRAM）
 
             适用于标准 ESP32（DevKit / WROOM，4MB Flash）的 DNS AdBlock 固件。
 
@@ -76,7 +76,7 @@ jobs:
             ### 烧录提示
             - 首次烧录建议先执行 `erase_flash`，避免旧分区表/旧配置残留。
             - 该版本不包含 `littlefs.bin`，设备启动后请通过仪表盘 **Blocklist → Upload / Remote auto-update** 获取拦截列表。
-            - 默认认证凭据来自 `secrets.example.h`，正式使用前请自行编译修改 `WEB_PASS` / `OTA_PASS`。
+            - 默认认证凭据来自 `secrets.example.h`，正式使用请修改 `WEB_PASS` / `OTA_PASS`。
           files: release-artifacts/esp32/*.bin
           generate_release_notes: false
 
