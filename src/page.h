@@ -1,236 +1,539 @@
 #pragma once
-// Dashboard HTML for the ESP32 AdBlocker web UI
-const char PAGE[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+// Dashboard HTML for the ESP32 AdBlocker web UI, kept in its own header so the
+// Arduino IDE preprocessor doesn't choke on the inlined markup (issue #6).
+
+const char PAGE[] PROGMEM = R"HTML(<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=color-scheme content="dark">
 <title>ESP32 AdBlock</title><style>
 :root{
-  --bg:#0a0e14;
-  --surface:#151b23;
-  --surface-2:#1c2330;
-  --border:#2d3643;
-  --text:#e6edf3;
-  --text-dim:#8b949e;
-  --accent:#3fb950;
-  --accent-dim:#238636;
-  --danger:#f85149;
-  --warn:#f0883e;
+  --bg:#0b0f16;
+  --card:#121a24;
+  --card-2:#17202c;
+  --line:#243040;
+  --line-2:#324459;
+  --fg:#e8eef7;
+  --dim:#8a97a8;
+  --dim-2:#5f6c7d;
+  --green:#3fb950;
+  --red:#f85149;
+  --amber:#e3b341;
   --blue:#58a6ff;
-  --radius:10px;
+  --r:14px;
+  --r-sm:9px;
 }
 *{box-sizing:border-box}
-body{font:14px/1.5 system-ui,-apple-system,sans-serif;margin:0;background:var(--bg);color:var(--text)}
-header{background:linear-gradient(180deg,#161b22 0%,#0d1117 100%);border-bottom:1px solid var(--border);padding:16px 20px}
-h1{margin:0;font-size:18px;font-weight:700;display:flex;align-items:baseline;gap:8px}
-h1 span#host{color:var(--text-dim);font-size:13px;font-weight:400}
-.wrap{padding:16px;max-width:1000px;margin:auto}
-section{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;margin-bottom:14px}
-section h2{font-size:12px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;margin:0 0 12px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:10px;margin-bottom:14px}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px 14px}
-.card .v{font-size:20px;font-weight:700;margin-bottom:2px}
-.card .l{font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.3px}
-.v.b{color:var(--danger)}.v.a{color:var(--accent)}
+body{
+  margin:0;
+  background:radial-gradient(1100px 520px at 50% -14%,#182231 0%,transparent 68%),var(--bg);
+  color:var(--fg);
+  font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+
+/* ---------- header ---------- */
+header{
+  position:sticky;top:0;z-index:20;
+  display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;
+  padding:13px 20px;
+  background:rgba(11,15,22,.82);
+  backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--line);
+}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.logo{
+  width:34px;height:34px;flex:0 0 34px;display:grid;place-items:center;font-size:17px;
+  border-radius:10px;background:linear-gradient(180deg,#1d2937,#121a24);border:1px solid var(--line-2);
+}
+.brand .t{font-size:15px;font-weight:700;letter-spacing:.2px}
+.brand .s{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status{
+  display:flex;align-items:center;gap:10px;
+  padding:6px 8px 6px 12px;border-radius:999px;
+  background:var(--card);border:1px solid var(--line);
+}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px rgba(63,185,80,.16)}
+.dot.off{background:var(--amber);box-shadow:0 0 0 3px rgba(227,179,65,.16)}
+.status b{font-size:13px;font-weight:650;white-space:nowrap}
+.status select{width:auto;height:30px;padding:0 8px;font-size:12px;border-radius:8px}
+
+/* ---------- layout ---------- */
+.wrap{max-width:1040px;margin:0 auto;padding:18px 20px 44px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+
+/* ---------- kpi cards ---------- */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin-bottom:16px}
+.kpi{
+  position:relative;overflow:hidden;
+  padding:12px 14px;border-radius:var(--r-sm);border:1px solid var(--line);
+  background:linear-gradient(180deg,var(--card-2),var(--card));
+}
+.kpi::before{content:"";position:absolute;top:0;bottom:0;left:0;width:3px;background:var(--dim-2);opacity:.55}
+.kpi.b::before{background:var(--red)}
+.kpi.a::before{background:var(--green)}
+.kpi .v{font-size:19px;font-weight:700;letter-spacing:-.2px;font-variant-numeric:tabular-nums}
+.kpi .l{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px;margin-top:3px}
+
+/* ---------- sections ---------- */
+.sec{
+  background:linear-gradient(180deg,rgba(23,32,44,.86),var(--card));
+  border:1px solid var(--line);border-radius:var(--r);
+  padding:16px 18px 18px;
+}
+.sec h2{display:flex;align-items:center;gap:9px;margin:0 0 5px;font-size:14.5px;font-weight:650;letter-spacing:.2px}
+.sec h2::before{content:"";width:3px;height:14px;border-radius:2px;background:var(--green);opacity:.85}
+.sec p.desc{margin:0 0 15px;font-size:12px;color:var(--dim);line-height:1.5}
+
+/* ---------- form controls ---------- */
+.field{display:flex;flex-direction:column;gap:6px;flex:1 1 170px;min-width:0}
+.field label{font-size:10.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px}
+input,select{
+  width:100%;height:35px;min-width:0;
+  padding:0 11px;border:1px solid var(--line-2);border-radius:var(--r-sm);
+  background:#0a0e14;color:var(--fg);font:inherit;font-size:13px;
+  transition:border-color .15s,box-shadow .15s;
+}
+input:focus,select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(88,166,255,.18)}
+input::placeholder{color:var(--dim-2)}
+input[type=file]{
+  height:35px;padding:4px 6px;font-size:12px;color:var(--dim);cursor:pointer;
+  border-style:dashed;border-color:#2c3a4c;background:rgba(255,255,255,.015);
+}
+input[type=file]:hover{border-color:#3d5169;background:rgba(88,166,255,.05)}
+input[type=file]::file-selector-button{
+  height:25px;margin-right:9px;padding:0 11px;border-radius:6px;
+  border:1px solid var(--line-2);background:#1b2534;color:var(--fg);
+  font:inherit;font-size:12px;cursor:pointer;transition:.15s;
+}
+input[type=file]::file-selector-button:hover{background:#243141;border-color:#43596f}
+
+.form-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:12px}
+.form-row:last-of-type{margin-bottom:0}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.unit{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim)}
+.unit input{width:62px;padding:0 8px;text-align:center}
+.sep{color:var(--dim-2);padding-bottom:9px}
+
+.btn{
+  height:35px;padding:0 15px;border-radius:var(--r-sm);
+  border:1px solid var(--line-2);background:var(--card-2);color:var(--fg);
+  font:inherit;font-size:13px;font-weight:550;cursor:pointer;white-space:nowrap;
+  display:inline-flex;align-items:center;gap:6px;transition:.15s;
+}
+.btn:hover{background:#243141;border-color:#43596f}
+.btn:active{transform:translateY(1px)}
+.btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.btn.primary{background:linear-gradient(180deg,#2ea043,#1f7a34);border-color:#2f9e44;color:#fff}
+.btn.primary:hover{background:linear-gradient(180deg,#3fb950,#238636)}
+.btn.danger{color:#ff9490;border-color:#5c2a2a;background:#241618}
+.btn.danger:hover{background:#331b1e;border-color:#7a3535}
+.btn.sm{height:28px;padding:0 11px;font-size:12px;border-radius:7px}
+
+.stat{font-size:12px;color:var(--dim);margin-left:auto;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stat.busy{color:var(--blue)}
+.stat.ok{color:var(--green)}
+.stat.err{color:var(--red)}
+
+/* ---------- tables ---------- */
+.table-wrap{overflow-x:auto;margin:2px -4px 0;padding:0 4px}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;padding:8px 10px;color:var(--text-dim);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.3px;border-bottom:1px solid var(--border)}
-td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:middle}
-tbody tr:last-child td{border-bottom:none}
-tbody tr:hover td{background:var(--surface-2)}
-.tag{background:var(--surface-2);border-radius:4px;padding:2px 6px;font-size:10px;font-weight:600;text-transform:uppercase}
-button{background:var(--surface-2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:7px 14px;cursor:pointer;font-size:13px;font-weight:500;font-family:inherit;white-space:nowrap;transition:all .15s}
-button:hover{background:#2a3442;border-color:#4a5568}
-button:active{transform:scale(.97)}
-button:focus{outline:2px solid var(--blue);outline-offset:2px}
-button.primary{background:var(--accent-dim);border-color:var(--accent);color:#fff}
-button.primary:hover{background:var(--accent)}
-button.danger{color:var(--danger);border-color:#5a2222}
-button.danger:hover{background:#3b1d1d}
-button.ban{color:var(--danger);padding:5px 10px;font-size:12px}
-button.ban:hover{background:#3b1d1d;border-color:#5a2222}
-button.rmbtn{color:var(--danger);padding:5px 10px;font-size:12px}
-button.rmbtn:hover{background:#3b1d1d;border-color:#5a2222}
-input,select{background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:7px 10px;font-size:13px;font-family:inherit;min-width:0}
-input:focus,select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(88,166,255,.15)}
-input[type=file]{padding:5px;font-size:12px;max-width:100%}
-input[type=file]::file-selector-button{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;padding:4px 10px;color:var(--text);cursor:pointer;margin-right:8px;font-size:12px;font-family:inherit}
-input[type=file]::file-selector-button:hover{background:#2a3442}
-.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
-.row:last-child{margin-bottom:0}
-.row input{flex:1}
-.row .sep{color:var(--text-dim)}
-.hint{color:var(--text-dim);font-size:12px;margin-top:8px;line-height:1.4}
-#credwarn{display:none;background:rgba(248,81,73,.1);border:1px solid rgba(248,81,73,.4);color:#ffb3ae;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px}
-#credwarn code{background:rgba(248,81,73,.15);padding:1px 5px;border-radius:3px}
-#blockbar{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:14px}
-#blockdot{font-size:22px;line-height:1}
-#blockstate{flex:1;font-size:15px;font-weight:600}
-@media (max-width:600px){
-  .cards{grid-template-columns:repeat(2,1fr)}
-  header{padding:14px 16px}
-  .wrap{padding:12px}
-  section{padding:14px}
-  #blockbar{flex-wrap:wrap}
+td.ip{white-space:nowrap}
+thead th{
+  text-align:left;padding:7px 10px;font-size:10.5px;font-weight:600;letter-spacing:.6px;
+  text-transform:uppercase;color:var(--dim);border-bottom:1px solid var(--line);white-space:nowrap;
+}
+tbody td{padding:8px 10px;border-bottom:1px solid rgba(36,48,64,.7);vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:rgba(35,49,65,.32)}
+td.num{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+td.domain{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;color:#c9d6e6;word-break:break-all}
+td.act{text-align:right;width:1%;white-space:nowrap}
+.tag{
+  display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;
+  background:rgba(248,81,73,.14);color:#ff9490;
+  font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
+}
+.empty{color:var(--dim-2);font-size:12.5px;font-style:italic;padding:10px}
+
+/* ---------- misc ---------- */
+.alert{
+  display:none;align-items:flex-start;gap:10px;
+  margin-bottom:14px;padding:12px 14px;border-radius:var(--r);
+  background:rgba(248,81,73,.09);border:1px solid rgba(248,81,73,.35);
+  color:#ffc9c6;font-size:12.5px;line-height:1.5;
+}
+.alert b{color:#fff}
+footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
+
+@media (max-width:860px){
+  .grid{grid-template-columns:1fr}
+  .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  header{padding:11px 14px}
+  .wrap{padding:14px}
+  .sec{padding:14px}
 }
 </style></head><body>
-<header><h1>🛡️ ESP32 AdBlock <span id=host></span></h1></header><div class=wrap>
-<div id=credwarn>
-⚠️ <b>Default credentials in use.</b> WEB_PASS/OTA_PASS are placeholder. Please set real passwords.
-</div>
-<div id=blockbar>
-<span id=blockdot>🛡️</span><b id=blockstate data-on=1>Blocking active</b>
-<select id=pausedur><option value=30>30s</option><option value=300 selected>5 min</option><option value=1800>30 min</option><option value=0>until I re-enable</option></select>
-<button id=pausebtn onclick=togglePause()>Pause</button>
-</div>
-<div class=cards id=sys></div>
-<section>
-<h2>Clients</h2>
-<table id=ct><thead><tr><th>Client</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table>
-</section>
-<section>
-<h2>Custom Blocked Domains</h2>
-<div class=row><input id=dom placeholder="ads.example.com"><button class=primary onclick=addDom()>Block domain</button></div>
-<table id=cl><thead><tr><th>Domain</th><th></th></tr></thead><tbody></tbody></table>
-</section>
-<section>
-<h2>Blocklist</h2>
-<div class=row>
-  <input type=file id=blf accept=.bin>
-  <button class=primary onclick="document.getElementById('upf').requestSubmit()">Upload blocklist</button>
-  <span id=upmsg style=color:var(--text-dim)></span>
-</div>
-<form id=upf style="display:none"></form>
-<div class=hint>Build blocklist.bin using tools/build_blocklist.py.</div>
 
-<div class=row style="flex-direction:column;align-items:stretch;margin-top:14px;">
-  <input id=uurl placeholder="https://host/blocklist.bin">
-  <div class=row>
-    <span class=sep>every</span>
-    <input id=uiv type=number min=1 value=24 style="flex:0 0 50px">
-    <span class=sep>h</span>
-    <button onclick=saveUpd()>Save</button>
-    <button onclick=fetchNow()>Fetch now</button>
-    <span id=ustat style=color:var(--text-dim)>—</span>
+<header>
+  <div class="brand">
+    <div class="logo">🛡️</div>
+    <div><div class="t">ESP32 AdBlock</div><div class="s" id=host>connecting…</div></div>
   </div>
+  <div class="status" id=blockbar>
+    <span class="dot" id=blockdot></span>
+    <b id=blockstate data-on=1>Blocking</b>
+    <select id=pausedur>
+      <option value=30>30 s</option>
+      <option value=300 selected>5 min</option>
+      <option value=1800>30 min</option>
+      <option value=0>until enabled</option>
+    </select>
+    <button class="btn sm" id=pausebtn onclick=togglePause()>Pause</button>
+  </div>
+</header>
+
+<div class=wrap>
+
+<div class=alert id=credwarn>
+  <span>⚠️</span>
+  <span><b>Default credentials in use.</b> WEB_PASS / OTA_PASS are still the placeholder values from the public repo. Change them below.</span>
 </div>
-<div class=hint>Scheduled remote pull for blocklist.bin.</div>
-</section>
-<section>
-<h2>Firmware</h2>
-<div class=row>
-  <input type=file id=fwb accept=.bin>
-  <button class=primary onclick="document.getElementById('fwf').requestSubmit()">Flash firmware</button>
-  <span id=fwmsg style=color:var(--text-dim)></span>
+
+<div class=cards id=sys></div>
+
+<div class=grid>
+
+  <section class=sec>
+    <h2>Clients</h2>
+    <p class=desc>Traffic per device since boot.</p>
+    <div class=table-wrap>
+      <table id=ct>
+        <thead><tr><th>Client</th><th style="text-align:right">Blocked</th><th style="text-align:right">Allowed</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class=sec>
+    <h2>Firmware</h2>
+    <p class=desc>Upload a local build, or pull one from a URL.</p>
+    <div class=form-row>
+      <div class=field><label>Local image</label><input type=file id=fwb accept=.bin></div>
+      <button class="btn primary" onclick="document.getElementById('fwf').requestSubmit()">Flash</button>
+    </div>
+    <form id=fwf style="display:none"></form>
+    <div class=form-row>
+      <div class=field><label>Remote URL</label><input id=fwurl placeholder="https://example.com/firmware.bin"></div>
+    </div>
+    <div class=actions>
+      <button class=btn onclick=saveFwUrl()>Save URL</button>
+      <button class=btn onclick=fetchFwNow()>Fetch now</button>
+      <span class=stat id=fwstat></span>
+    </div>
+  </section>
+
+  <section class=sec>
+    <h2>Blocked Domains</h2>
+    <p class=desc>Always blocked, on top of the blocklist.</p>
+    <div class=form-row>
+      <div class=field><label>Domain</label><input id=dom placeholder="ads.example.com"></div>
+      <button class="btn primary" onclick=addDom()>Block</button>
+    </div>
+    <div class=table-wrap>
+      <table id=cl>
+        <thead><tr><th>Domain</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class=sec>
+    <h2>Blocklist</h2>
+    <p class=desc>Upload a new list, or let the device pull one on a schedule.</p>
+    <div class=form-row>
+      <div class=field><label>Local list (.bin)</label><input type=file id=blf accept=.bin></div>
+      <button class="btn primary" onclick="document.getElementById('upf').requestSubmit()">Upload</button>
+    </div>
+    <form id=upf style="display:none"></form>
+    <div class=form-row style=margin-top:12px>
+      <div class=field><label>Remote URL</label><input id=uurl placeholder="https://example.com/blocklist.bin"></div>
+    </div>
+    <div class=actions>
+      <div class=unit style=margin-right:4px>
+        <input id=uiv type=number min=1 value=24><span>h interval</span>
+      </div>
+      <button class=btn onclick=saveUpd()>Save</button>
+      <button class=btn onclick=fetchNow()>Fetch now</button>
+      <span class=stat id=ustat></span>
+    </div>
+  </section>
+
+  <section class=sec>
+    <h2>Upstream DNS</h2>
+    <p class=desc>Where allowed lookups are forwarded.</p>
+    <div class=form-row>
+      <div class=field><label>Server</label><input id=dnsip placeholder="9.9.9.9" autocomplete=off></div>
+      <button class="btn primary" onclick=saveDns()>Save</button>
+    </div>
+    <div class=actions>
+      <button class=btn onclick="presetDns('94.140.14.14')">AdGuard</button>
+      <button class=btn onclick="dnsMode('router')">Router DNS</button>
+      <button class=btn onclick="dnsMode('reset')">Default</button>
+      <span class=stat id=dnsmsg></span>
+    </div>
+  </section>
+
+  <section class=sec>
+    <h2>Static IP</h2>
+    <p class=desc>Leave blank to keep DHCP. Rebooting applies it.</p>
+    <div class=form-row>
+      <div class=field><label>Address</label><input id=staticip placeholder="192.168.1.50"></div>
+      <div class=field><label>Mask</label><input id=staticmask placeholder="255.255.255.0"></div>
+      <div class=field><label>Gateway</label><input id=staticgw placeholder="192.168.1.1"></div>
+    </div>
+    <div class=form-row>
+      <div class=field style="flex:0 1 160px"><label>DNS</label><input id=staticdns placeholder="223.5.5.5"></div>
+      <div class=actions style="margin-top:0">
+        <button class="btn primary" onclick=saveStaticIP()>Save</button>
+        <button class=btn onclick=clearStaticIP()>DHCP</button>
+      </div>
+      <span class=stat id=staticmsg></span>
+    </div>
+  </section>
+
+  <section class=sec>
+    <h2>Admin Password</h2>
+    <p class=desc>Stored in NVS. Blank fields stay unchanged.</p>
+    <div class=form-row>
+      <div class=field><label>Web password</label><input id=newweb type=password placeholder="min 8 chars" autocomplete=new-password></div>
+      <div class=field><label>OTA password</label><input id=newota type=password placeholder="min 8 chars" autocomplete=new-password></div>
+    </div>
+    <div class=actions>
+      <button class="btn primary" onclick=savePass()>Change</button>
+      <span class=stat id=passmsg></span>
+    </div>
+  </section>
+
+  <section class=sec>
+    <h2>WiFi</h2>
+    <p class=desc>Clears saved credentials and reboots into the setup portal.</p>
+    <div class=actions>
+      <button class="btn danger" onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button>
+    </div>
+  </section>
+
 </div>
-<form id=fwf style="display:none"></form>
-<div class=hint>Upload firmware.bin, device will verify and reboot.</div>
-<div class=row style=margin-top:14px>
-  <input id=fwurl placeholder="https://github.com/<owner>/<repo>/releases/latest/download/firmware.bin">
-  <button onclick=saveFwUrl()>Save</button>
-  <button onclick=fetchFwNow()>Fetch now</button>
-  <span id=fwstat style=color:var(--text-dim)>—</span>
+
+<footer>ESP32 AdBlock · refreshes every 3 s</footer>
 </div>
-<div class=hint>Manual‑trigger remote firmware OTA, no schedule.</div>
-</section>
-<section>
-<h2>Upstream DNS</h2>
-<div class=row>
-  <input id=dnsip placeholder="9.9.9.9" style="flex:0 0 160px">
-  <button class=primary onclick=saveDns()>Save</button>
-  <button onclick="presetDns('94.140.14.14')">AdGuard</button>
-  <button onclick="dnsMode('router')">Use router's DNS</button>
-  <button onclick="dnsMode('reset')">Default (Quad9)</button>
-  <span id=dnsmsg style=color:var(--text-dim)></span>
-</div>
-<div class=hint>DNS server for allowed domain lookups.</div>
-</section>
-<section>
-<h2>Static IP</h2>
-<div class=row>
-  <input id=staticip placeholder="192.168.1.50" style="flex:0 0 150px">
-  <span class=sep>/</span>
-  <input id=staticmask placeholder="255.255.255.0" style="flex:0 0 150px">
-  <span class=sep>/</span>
-  <input id=staticgw placeholder="192.168.1.1" style="flex:0 0 150px">
-</div>
-<div class=row>
-  <input id=staticdns placeholder="223.5.5.5" style="flex:0 0 150px">
-  <button class=primary onclick=saveStaticIP()>Save Static IP</button>
-  <button onclick=clearStaticIP()>Use DHCP</button>
-  <span id=staticmsg style=color:var(--text-dim)></span>
-</div>
-<div class=hint>Leave blank for DHCP. Reboot required.</div>
-</section>
-<section>
-<h2>Admin Password</h2>
-<div class=row>
-  <input id=newweb type=password placeholder="new WEB_PASS (min 8)" style="flex:0 0 200px">
-  <input id=newota type=password placeholder="new OTA_PASS (min 8)" style="flex:0 0 200px">
-  <button class=primary onclick=savePass()>Change password</button>
-  <span id=passmsg style=color:var(--text-dim)></span>
-</div>
-<div class=hint>Saved to NVS, reboot after change.</div>
-</section>
-<section>
-<h2>WiFi</h2>
-<div class=row>
-  <button class=danger onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button>
-</div>
-<div class=hint>Clear WiFi config and enter setup portal.</div>
-</section>
-</div><script>
-function fmt(n){return n.toLocaleString()}
-function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-const CSRF_HDRS={'X-Requested-With':'c3-adblock'}
-function togglePause(){fetch(blockstate.dataset.on=='1'?'/pause?s='+pausedur.value:'/resume',{headers:CSRF_HDRS}).then(load);}
-async function load(){let s=await(await fetch('/stats.json')).json();
-host.textContent='@ '+s.ip;
-credwarn.style.display=s.defcreds?'block':'none';
-let on=s.blocking!==false;blockstate.dataset.on=on?'1':'0';
-blockdot.textContent=on?'🛡️':'⏸️';
-blockbar.style.borderColor=on?'var(--border)':'var(--warn)';
-blockstate.textContent=on?'Blocking active':(s.resumeIn>0?'Paused — resumes in '+s.resumeIn+'s':'Paused');
-pausebtn.textContent=on?'Pause':'Resume';pausedur.style.display=on?'':'none';
-sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allowed),'a'],
-['Blocklist',fmt(s.domains)+' domains',''],['Clients',s.clients.length,''],
-['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,'']]
-.map(c=>`<div class=card><div class="v ${c[2]}">${c[1]}</div><div class=l>${c[0]}</div></div>`).join('');
-ct.tBodies[0].innerHTML=s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
-`<tr><td>${c.ip}${c.banned?' <span class=tag style=color:#f85149>BANNED</span>':''}</td>
-<td class=b style=color:var(--danger)>${fmt(c.blocked)}</td><td class=a style=color:var(--accent)>${fmt(c.allowed)}</td>
-<td><button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button></td></tr>`).join('');
-cl.tBodies[0].innerHTML=s.custom.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`).join('')||'<tr><td style=color:#8b949e>none yet</td></tr>';
-if(document.activeElement!=uurl)uurl.value=s.upurl||'';
-if(document.activeElement!=uiv)uiv.value=s.upiv||24;
-if(document.activeElement!=fwurl)fwurl.value=s.fwurl||'';
-if(document.activeElement!=dnsip)dnsip.value=s.dns||'';
-dnsmsg.textContent=s.dnsSource||'';
-if(document.activeElement!=staticip)staticip.value=s.staticIp||'';
-if(document.activeElement!=staticmask)staticmask.value=s.staticMask||'';
-if(document.activeElement!=staticgw)staticgw.value=s.staticGw||'';
-if(document.activeElement!=staticdns)staticdns.value=s.staticDns||'';
-ustat.textContent=s.upstat||'—';
-fwstat.textContent=s.fwstat||'—';}
-function addDom(){let d=dom.value.trim();if(d){fetch('/addblock?d='+encodeURIComponent(d),{headers:CSRF_HDRS}).then(()=>{dom.value='';load()})}}
-ct.addEventListener('click',e=>{if(e.target.classList.contains('ban'))fetch('/ban?ip='+e.target.dataset.ip,{headers:CSRF_HDRS}).then(load)});
-cl.addEventListener('click',e=>{if(e.target.classList.contains('rmbtn'))fetch('/unblock?d='+encodeURIComponent(e.target.dataset.d),{headers:CSRF_HDRS}).then(load)});
-function saveUpd(){fetch('/setupdate?u='+encodeURIComponent(uurl.value.trim())+'&h='+(parseInt(uiv.value)||24),{headers:CSRF_HDRS}).then(load)}
-function fetchNow(){ustat.textContent='fetching...';fetch('/fetchnow',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>{ustat.textContent=t;load()})}
-function saveFwUrl(){fetch('/setfwurl?u='+encodeURIComponent(fwurl.value.trim()),{headers:CSRF_HDRS}).then(load)}
-function fetchFwNow(){fwstat.textContent='fetching...';fetch('/fetchfw?u='+encodeURIComponent(fwurl.value.trim()),{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>{fwstat.textContent=t;load()})}
-function forgetWifi(){fetch('/forgetwifi',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>alert(t))}
-function saveStaticIP(){let ip=staticip.value.trim(),mask=staticmask.value.trim(),gw=staticgw.value.trim(),dns=staticdns.value.trim();if(!ip||!mask||!gw){alert('IP, mask and gateway are required');return;}staticmsg.textContent='saving...';fetch('/setstaticip?ip='+encodeURIComponent(ip)+'&mask='+encodeURIComponent(mask)+'&gw='+encodeURIComponent(gw)+'&dns='+encodeURIComponent(dns),{headers:CSRF_HDRS}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});staticmsg.textContent='saved, rebooting...';}).catch(e=>{staticmsg.textContent='✗ '+e.message;});}
-function clearStaticIP(){if(!confirm('Use DHCP instead of static IP?'))return;staticmsg.textContent='clearing...';fetch('/clearstaticip',{headers:CSRF_HDRS}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});staticmsg.textContent='saved, rebooting...';}).catch(e=>{staticmsg.textContent='✗ '+e.message;});}
-function savePass(){const w=newweb.value,o=newota.value;if(!w&&!o){alert('enter at least one new password');return;}if(w&&w.length<8){alert('WEB_PASS must be at least 8 characters');return;}if(o&&o.length<8){alert('OTA_PASS must be at least 8 characters');return;}const body=new URLSearchParams();if(w)body.set('web',w);if(o)body.set('ota',o);passmsg.textContent='saving...';fetch('/setpass',{method:'POST',headers:{...CSRF_HDRS,'Content-Type':'application/x-www-form-urlencoded'},body}).then(r=>{if(!r.ok)return r.text().then(t=>{throw new Error(t)});passmsg.textContent='saved, rebooting...';}).catch(e=>{passmsg.textContent='✗ '+e.message;});}
-function saveDns(){let v=dnsip.value.trim();if(!v)return;fetch('/setdns?ip='+encodeURIComponent(v),{headers:CSRF_HDRS}).then(async r=>{if(!r.ok)alert('✗ '+await r.text());load()})}
-function presetDns(ip){dnsip.value=ip;saveDns()}
-function dnsMode(m){fetch('/setdns?'+m+'=1',{headers:CSRF_HDRS}).then(load)}
-fwf.onsubmit=async e=>{e.preventDefault();let f=fwb.files[0];if(!f)return;fwmsg.textContent='flashing '+(f.size/1048576).toFixed(2)+' MB...';
-let fd=new FormData();fd.append('f',f);
-try{let r=await fetch('/update',{method:'POST',headers:CSRF_HDRS,body:fd});fwmsg.textContent=r.ok?'✓ rebooting, reconnect in ~15s':'✗ '+await r.text();}
-catch(_){fwmsg.textContent='✓ rebooting, reconnect in ~15s';}};
-upf.onsubmit=async e=>{e.preventDefault();let f=blf.files[0];if(!f)return;
-upmsg.textContent='uploading '+(f.size/1048576).toFixed(2)+' MB...';
-let fd=new FormData();fd.append('f',f);
-try{let r=await fetch('/upload',{method:'POST',headers:CSRF_HDRS,body:fd});upmsg.textContent=r.ok?'✓ updated':'✗ '+await r.text();}
-catch(_){upmsg.textContent='✗ upload failed';}
-blf.value='';setTimeout(load,600);};
-load();setInterval(load,3000);
+
+<script>
+const q=id=>document.getElementById(id);
+const HDRS={'X-Requested-With':'c3-adblock'};
+const fmt=n=>(n||0).toLocaleString();
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function stat(el,text,cls){el.textContent=text;el.className='stat '+(cls||'');}
+
+async function req(url,opt){
+  const r=await fetch(url,Object.assign({headers:HDRS},opt||{}));
+  const t=await r.text();
+  if(!r.ok) throw new Error(t||('HTTP '+r.status));
+  return t;
+}
+
+/* ---------- status ---------- */
+function togglePause(){
+  const on=q('blockstate').dataset.on==='1';
+  req(on?'/pause?s='+q('pausedur').value:'/resume').then(load).catch(()=>{});
+}
+
+async function load(){
+  let s;
+  try{ s=await (await fetch('/stats.json')).json(); }catch(e){ return; }
+
+  q('host').textContent='@ '+s.ip;
+  q('credwarn').style.display=s.defcreds?'flex':'none';
+
+  const on=s.blocking!==false;
+  const bs=q('blockstate');
+  bs.dataset.on=on?'1':'0';
+  q('blockdot').className=on?'dot':'dot off';
+  bs.textContent=on?'Blocking':(s.resumeIn>0?'Paused · '+s.resumeIn+'s':'Paused');
+  q('pausebtn').textContent=on?'Pause':'Resume';
+  q('pausedur').style.display=on?'':'none';
+
+  const kpis=[
+    ['Blocked',fmt(s.blocked),'b'],
+    ['Allowed',fmt(s.allowed),'a'],
+    ['Domains',fmt(s.domains)],
+    ['Clients',String(s.clients.length)],
+    ['Signal',s.rssi+' dBm'],
+    ['Temp',s.temp+' °C'],
+    ['Free RAM',Math.round(s.heap/1024)+' KB'],
+    ['Uptime',s.uptime]
+  ];
+  q('sys').innerHTML=kpis.map(([l,v,c])=>`<div class="kpi ${c||''}"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('');
+
+  q('ct').tBodies[0].innerHTML=s.clients
+    .slice().sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed))
+    .map(c=>`<tr>
+      <td class="mono ip">${esc(c.ip)}${c.banned?'<span class=tag>ban</span>':''}</td>
+      <td class=num style="color:var(--red)">${fmt(c.blocked)}</td>
+      <td class=num style="color:var(--green)">${fmt(c.allowed)}</td>
+      <td class=act><button class="btn sm ${c.banned?'':'danger'}" data-ip="${esc(c.ip)}">${c.banned?'Unban':'Ban'}</button></td>
+    </tr>`).join('') || '<tr><td colspan=4 class=empty>No clients yet</td></tr>';
+
+  q('cl').tBodies[0].innerHTML=s.custom
+    .map(d=>`<tr><td class=domain>${esc(d)}</td><td class=act><button class="btn sm danger" data-d="${esc(d)}">Remove</button></td></tr>`)
+    .join('') || '<tr><td colspan=2 class=empty>No custom rules</td></tr>';
+
+  if(document.activeElement!==q('uurl'))  q('uurl').value=s.upurl||'';
+  if(document.activeElement!==q('uiv'))   q('uiv').value=s.upiv||24;
+  if(document.activeElement!==q('fwurl')) q('fwurl').value=s.fwurl||'';
+  if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
+  if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
+  if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
+  if(document.activeElement!==q('staticmask')) q('staticmask').value=s.staticMask||'';
+  if(document.activeElement!==q('staticgw'))   q('staticgw').value=s.staticGw||'';
+  if(document.activeElement!==q('staticdns'))  q('staticdns').value=s.staticDns||'';
+
+  if(!q('ustat').textContent) stat(q('ustat'),s.upstat||'');
+  if(!q('fwstat').textContent) stat(q('fwstat'),s.fwstat||'');
+}
+
+/* ---------- domains ---------- */
+function addDom(){
+  const d=q('dom').value.trim();
+  if(!d) return;
+  req('/addblock?d='+encodeURIComponent(d))
+    .then(()=>{q('dom').value='';load();})
+    .catch(e=>alert('✗ '+e.message));
+}
+
+q('ct').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-ip]');
+  if(!b) return;
+  req('/ban?ip='+encodeURIComponent(b.dataset.ip)).then(load).catch(e=>alert('✗ '+e.message));
+});
+
+q('cl').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-d]');
+  if(!b) return;
+  req('/unblock?d='+encodeURIComponent(b.dataset.d)).then(load).catch(e=>alert('✗ '+e.message));
+});
+
+/* ---------- blocklist ---------- */
+function saveUpd(){
+  const h=parseInt(q('uiv').value)||24;
+  stat(q('ustat'),'saving…','busy');
+  req('/setupdate?u='+encodeURIComponent(q('uurl').value.trim())+'&h='+h)
+    .then(()=>{stat(q('ustat'),'saved','ok');load();})
+    .catch(e=>stat(q('ustat'),'✗ '+e.message,'err'));
+}
+
+function fetchNow(){
+  stat(q('ustat'),'fetching…','busy');
+  req('/fetchnow')
+    .then(t=>{stat(q('ustat'),t||'done','ok');load();})
+    .catch(e=>stat(q('ustat'),'✗ '+e.message,'err'));
+}
+
+/* ---------- firmware ---------- */
+function saveFwUrl(){
+  stat(q('fwstat'),'saving…','busy');
+  req('/setfwurl?u='+encodeURIComponent(q('fwurl').value.trim()))
+    .then(()=>{stat(q('fwstat'),'saved','ok');load();})
+    .catch(e=>stat(q('fwstat'),'✗ '+e.message,'err'));
+}
+
+function fetchFwNow(){
+  stat(q('fwstat'),'fetching…','busy');
+  req('/fetchfw?u='+encodeURIComponent(q('fwurl').value.trim()))
+    .then(t=>{stat(q('fwstat'),t||'flashing…','ok');load();})
+    .catch(e=>stat(q('fwstat'),'✗ '+e.message,'err'));
+}
+
+q('fwf').onsubmit=async e=>{
+  e.preventDefault();
+  const f=q('fwb').files[0];
+  if(!f) return;
+  stat(q('fwstat'),'flashing '+(f.size/1048576).toFixed(2)+' MB…','busy');
+  const fd=new FormData(); fd.append('f',f);
+  try{
+    await fetch('/update',{method:'POST',headers:HDRS,body:fd});
+    stat(q('fwstat'),'✓ rebooting, reconnect in ~15s','ok');
+  }catch(_){
+    stat(q('fwstat'),'✓ rebooting, reconnect in ~15s','ok');
+  }
+};
+
+/* ---------- blocklist upload ---------- */
+q('upf').onsubmit=async e=>{
+  e.preventDefault();
+  const f=q('blf').files[0];
+  if(!f) return;
+  stat(q('ustat'),'uploading '+(f.size/1048576).toFixed(2)+' MB…','busy');
+  const fd=new FormData(); fd.append('f',f);
+  try{
+    await req('/upload',{method:'POST',body:fd});
+    stat(q('ustat'),'✓ updated','ok');
+  }catch(err){
+    stat(q('ustat'),'✗ '+err.message,'err');
+  }
+  q('blf').value='';
+  setTimeout(load,600);
+};
+
+/* ---------- network ---------- */
+function saveDns(){
+  const v=q('dnsip').value.trim();
+  if(!v) return;
+  req('/setdns?ip='+encodeURIComponent(v))
+    .then(()=>{stat(q('dnsmsg'),'saved','ok');load();})
+    .catch(e=>stat(q('dnsmsg'),'✗ '+e.message,'err'));
+}
+
+function presetDns(ip){ q('dnsip').value=ip; saveDns(); }
+function dnsMode(m){ req('/setdns?'+m+'=1').then(load).catch(e=>alert('✗ '+e.message)); }
+
+function saveStaticIP(){
+  const ip=q('staticip').value.trim(),mask=q('staticmask').value.trim(),gw=q('staticgw').value.trim(),dns=q('staticdns').value.trim();
+  if(!ip||!mask||!gw){ alert('IP, mask and gateway are required'); return; }
+  stat(q('staticmsg'),'saving…','busy');
+  req('/setstaticip?ip='+encodeURIComponent(ip)+'&mask='+encodeURIComponent(mask)+'&gw='+encodeURIComponent(gw)+'&dns='+encodeURIComponent(dns))
+    .then(()=>stat(q('staticmsg'),'saved, rebooting…','ok'))
+    .catch(e=>stat(q('staticmsg'),'✗ '+e.message,'err'));
+}
+
+function clearStaticIP(){
+  if(!confirm('Switch to DHCP?')) return;
+  stat(q('staticmsg'),'clearing…','busy');
+  req('/clearstaticip')
+    .then(()=>stat(q('staticmsg'),'saved, rebooting…','ok'))
+    .catch(e=>stat(q('staticmsg'),'✗ '+e.message,'err'));
+}
+
+/* ---------- security ---------- */
+function savePass(){
+  const w=q('newweb').value,o=q('newota').value;
+  if(!w&&!o) return alert('Enter at least one new password');
+  if(w&&w.length<8) return alert('Web password must be at least 8 characters');
+  if(o&&o.length<8) return alert('OTA password must be at least 8 characters');
+  const body=new URLSearchParams();
+  if(w) body.set('web',w);
+  if(o) body.set('ota',o);
+  stat(q('passmsg'),'saving…','busy');
+  req('/setpass',{method:'POST',headers:{...HDRS,'Content-Type':'application/x-www-form-urlencoded'},body})
+    .then(()=>stat(q('passmsg'),'saved, rebooting…','ok'))
+    .catch(e=>stat(q('passmsg'),'✗ '+e.message,'err'));
+}
+
+function forgetWifi(){
+  req('/forgetwifi').then(t=>alert(t)).catch(e=>alert('✗ '+e.message));
+}
+
+load();
+setInterval(load,3000);
 </script></body></html>)HTML";
