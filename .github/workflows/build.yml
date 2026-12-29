@@ -106,9 +106,6 @@ jobs:
             ## ESP32 AdBlock ${{ steps.tag.outputs.name }}
 
             ### 烧录偏移说明
-            > 分区表为双 OTA 布局（otadata + ota_0 + ota_1 + spiffs）
-            > `boot_app0.bin` 是可选 OTA 初始化标记，全新擦除后不加也能启动，量产统一行为建议加上。
-
             #### ESP32-C3
             | 文件 | 偏移 | 说明 |
             | :--- | :--- | :--- |
