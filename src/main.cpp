@@ -22,6 +22,7 @@
   #include <WiFi.h>
   #include <WebServer.h>
   #include <HTTPClient.h>        // remote blocklist fetch
+  #include <HTTPUpdate.h>        // remote firmware update
   #include <ESPmDNS.h>
   #include <Update.h>           // firmware OTA
   #include <Preferences.h>      // NVS store for provisioned WiFi creds
@@ -87,6 +88,10 @@ String updateUrl = "";              // URL of a prebuilt blocklist.bin
 uint32_t updateIntervalH = 24;      // hours between auto-fetches
 uint32_t lastCheckMs = 0;
 String updateStatus = "never";
+
+// remote firmware update (manual trigger only, no schedule)
+String firmwareUpdateUrl = "";
+String firmwareUpdateStatus = "never";
 
 // WiFi provisioning (captive portal)
 Preferences prefs;
@@ -457,6 +462,7 @@ static void handleStats() {
              ",\"staticGw\":\"" + (staticIpEnabled ? staticGw.toString() : String("")) + "\"" +
              ",\"staticDns\":\"" + (staticIpEnabled ? staticDns.toString() : String("")) + "\"" +
              ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
+             ",\"fwurl\":\"" + jesc(firmwareUpdateUrl) + "\",\"fwstat\":\"" + jesc(firmwareUpdateStatus) + "\"" +
              ",\"blocking\":" + (blockingOn ? "true" : "false") +
              ",\"resumeIn\":" + (uint32_t)(!blockingOn && resumeAt ? (resumeAt - millis()) / 1000 : 0) +
              ",\"defcreds\":" + ((webPass == "CHANGE_ME_WEB_PASSWORD" || otaPass == "CHANGE_ME_OTA_PASSWORD") ? "true" : "false") +
@@ -629,7 +635,47 @@ static bool fetchBlocklist(String url) {
   return ok;
 }
 
-// ---------- firmware OTA ----------
+// ---------- remote firmware update (manual only) ----------
+static void loadFirmwareUpdateCfg() {
+  File f = LittleFS.open("/fwupdate.cfg", "r");
+  if (!f) return;
+  firmwareUpdateUrl = f.readStringUntil('\n'); firmwareUpdateUrl.trim();
+  f.close();
+}
+static void saveFirmwareUpdateCfg() {
+  File f = LittleFS.open("/fwupdate.cfg", "w");
+  if (!f) return;
+  f.println(firmwareUpdateUrl);
+  f.close();
+}
+static void fetchFirmware(String url) {
+  url.trim();
+  if (!url.length()) { firmwareUpdateStatus = "no url set"; return; }
+  Serial.printf("[fw-remote] GET %s\n", url.c_str());
+  WiFiClientSecure cs;
+  cs.setInsecure();  // 与 blocklist 远程更新一致；如需证书校验可替换为 setCACert
+  httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  httpUpdate.rebootOnUpdate(false);  // 我们手动控制重启时机
+  t_httpUpdate_return ret = httpUpdate.update(cs, url);
+  switch (ret) {
+    case HTTP_UPDATE_FAILED:
+      firmwareUpdateStatus = "failed: " + String(httpUpdate.getLastErrorString());
+      Serial.printf("[fw-remote] %s\n", firmwareUpdateStatus.c_str());
+      break;
+    case HTTP_UPDATE_NO_UPDATES:
+      firmwareUpdateStatus = "no updates";
+      Serial.println("[fw-remote] no updates");
+      break;
+    case HTTP_UPDATE_OK:
+      firmwareUpdateStatus = "ok, rebooting";
+      Serial.println("[fw-remote] ok, rebooting");
+      delay(500);
+      ESP.restart();
+      break;
+  }
+}
+
+// ---------- firmware OTA (browser upload) ----------
 static bool fwAuthOk = false;
 static void handleFwUpdateDone() {
   if (!fwAuthOk) { web.requestAuthentication(); return; }
@@ -782,6 +828,7 @@ void setup() {
     buildFlashIndex();
   }
   loadCustom(); loadBanned(); loadUpdateCfg(); upstreamLoad();
+  loadFirmwareUpdateCfg();
   loadStaticIpConfig();
   loadPasswords();
   Serial.printf("custom: %d, banned: %d\n", numCustom, numBanned);
@@ -798,7 +845,7 @@ void setup() {
   if (digitalRead(BOOT_PIN) == LOW) { delay(60);
     if (digitalRead(BOOT_PIN) == LOW) {
       prefs.begin("wifi", false); prefs.clear(); prefs.end();
-      prefs.begin("net", false);  prefs.clear(); prefs.end();   // also clear static IP
+      prefs.begin("net", false);  prefs.clear(); prefs.end();
       Serial.println("[setup] BOOT held -> cleared saved WiFi and static IP");
     } }
 
@@ -840,6 +887,19 @@ void setup() {
     if (web.hasArg("h")) { updateIntervalH = web.arg("h").toInt(); if (updateIntervalH < 1) updateIntervalH = 1; }
     saveUpdateCfg(); web.send(200, "text/plain", "ok");
   });
+  web.on("/setfwurl", []() {
+    if (!requireAuth()) return;
+    if (web.hasArg("u")) firmwareUpdateUrl = web.arg("u");
+    saveFirmwareUpdateCfg();
+    web.send(200, "text/plain", "ok");
+  });
+  web.on("/fetchfw", []() {
+    if (!requireAuth()) return;
+    if (web.hasArg("u") && web.arg("u").length()) firmwareUpdateUrl = web.arg("u");
+    saveFirmwareUpdateCfg();
+    fetchFirmware(firmwareUpdateUrl);
+    web.send(200, "text/plain", firmwareUpdateStatus);
+  });
   web.on("/setdns", []() {
     if (!requireAuth()) return;
     if (web.hasArg("reset")) upstreamMode = UP_BUILTIN;
@@ -858,34 +918,20 @@ void setup() {
   web.on("/setstaticip", []() {
     if (!requireAuth()) return;
     IPAddress ip, mask, gw, dns;
-    if (!ip.fromString(web.arg("ip"))) { web.send(400, "text/plain", "invalid IP"); return; }
-    if ((uint32_t)ip == 0) { web.send(400, "text/plain", "IP must be non-zero"); return; }
-
-    if (web.hasArg("mask") && web.arg("mask").length()) {
-      if (!mask.fromString(web.arg("mask"))) { web.send(400, "text/plain", "invalid mask"); return; }
-    } else {
-      mask = WiFi.subnetMask();   // 留空 -> 使用当前 DHCP 掩码
+    if (!ip.fromString(web.arg("ip")) || !mask.fromString(web.arg("mask")) || !gw.fromString(web.arg("gw"))) {
+      web.send(400, "text/plain", "invalid IP/mask/gw"); return;
     }
-
-    if (web.hasArg("gw") && web.arg("gw").length()) {
-      if (!gw.fromString(web.arg("gw"))) { web.send(400, "text/plain", "invalid gateway"); return; }
-    } else {
-      gw = WiFi.gatewayIP();      // 留空 -> 使用当前 DHCP 网关
+    if ((uint32_t)ip == 0 || (uint32_t)mask == 0 || (uint32_t)gw == 0) {
+      web.send(400, "text/plain", "IP, mask and gateway must be non-zero"); return;
     }
-
+    if (((uint32_t)ip & (uint32_t)mask) != ((uint32_t)gw & (uint32_t)mask)) {
+      web.send(400, "text/plain", "IP and gateway are not in the same subnet"); return;
+    }
     if (web.hasArg("dns") && web.arg("dns").length()) {
       if (!dns.fromString(web.arg("dns"))) { web.send(400, "text/plain", "invalid DNS"); return; }
     } else {
       dns = gw;
     }
-
-    if ((uint32_t)mask == 0 || (uint32_t)gw == 0) {
-      web.send(400, "text/plain", "mask/gateway could not be determined"); return;
-    }
-    if (((uint32_t)ip & (uint32_t)mask) != ((uint32_t)gw & (uint32_t)mask)) {
-      web.send(400, "text/plain", "IP and gateway are not in the same subnet"); return;
-    }
-
     saveStaticIpConfig(ip, mask, gw, dns);
     web.send(200, "text/plain", "ok, rebooting");
     delay(300);
