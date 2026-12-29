@@ -125,7 +125,7 @@ input[type=file]::file-selector-button:hover{background:#2a3442}
 <form id=fwf style="display:none"></form>
 <div class=hint>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code> (<code>c3</code>, <code>esp32dev</code>, ...) — device verifies it and reboots into it.</div>
 <div class=row style=margin-top:14px>
-  <input id=fwurl placeholder="https://host/firmware.bin">
+  <input id=fwurl placeholder="https://github.com/<owner>/<repo>/releases/latest/download/firmware.bin">
   <button onclick=saveFwUrl()>Save</button>
   <button onclick=fetchFwNow()>Fetch now</button>
   <span id=fwstat style=color:var(--text-dim)>—</span>
