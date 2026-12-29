@@ -9,26 +9,15 @@
 #include <WiFiClientSecure.h>  // https fetch
 #include <ArduinoOTA.h>        // network firmware flashing (pio run over wifi)
 #include <DNSServer.h>         // captive-portal catch-all DNS
-#if defined(ESP8266)
-  #include <ESP8266WiFi.h>
-  #include <ESP8266WebServer.h>
-  #include <ESP8266HTTPClient.h>
-  #include <ESP8266mDNS.h>
-  #include <Updater.h>
-  #include "prefs_shim.h"
-  typedef ESP8266WebServer WebServer;
-  #define UPDATE_SIZE_UNKNOWN ((size_t)0xFFFFFFFF)
-#else
-  #include <WiFi.h>
-  #include <WebServer.h>
-  #include <HTTPClient.h>        // remote blocklist fetch
-  #include <HTTPUpdate.h>        // remote firmware update
-  #include <ESPmDNS.h>
-  #include <Update.h>           // firmware OTA
-  #include <Preferences.h>      // NVS store for provisioned WiFi creds
-  #include "lwip/etharp.h"
-  #include "lwip/netif.h"
-#endif
+#include <WiFi.h>
+#include <WebServer.h>
+#include <HTTPClient.h>        // remote blocklist fetch
+#include <HTTPUpdate.h>        // remote firmware update
+#include <ESPmDNS.h>
+#include <Update.h>            // firmware OTA
+#include <Preferences.h>       // NVS store for provisioned WiFi creds
+#include "lwip/etharp.h"
+#include "lwip/netif.h"
 #include "secrets.h"   // WIFI_SSID / WIFI_PASS — used only as a FALLBACK if no creds
                        // have been provisioned via the captive portal (copy secrets.example.h)
 
@@ -177,11 +166,6 @@ static void loadPasswords() {
   if (o.length()) otaPass = o;
 }
 
-// ---------- platform shims ----------
-#if defined(ESP8266)
-static float temperatureRead() { return 0.0f; }
-#endif
-
 // ---------- hashing / matching ----------
 static uint64_t fnv40(const char* s, size_t n) {
   uint64_t h = 0xcbf29ce484222325ULL;
@@ -313,14 +297,10 @@ static void saveBanned() {
 // ---------- client table ----------
 static void getMac(uint32_t ip, uint8_t* mac) {
   memset(mac, 0, 6);
-#if !defined(ESP8266)
   ip4_addr_t ipa; ipa.addr = ip;
   struct eth_addr* eth = nullptr; const ip4_addr_t* ipret = nullptr;
   for (struct netif* nif = netif_list; nif; nif = nif->next)
     if (etharp_find_addr(nif, &ipa, &eth, &ipret) >= 0 && eth) { memcpy(mac, eth->addr, 6); return; }
-#else
-  (void)ip;
-#endif
 }
 static Dev* getClient(uint32_t ip) {
   for (int i = 0; i < numClients; i++) if (clients[i].ip == ip) { clients[i].lastSeen = millis(); return &clients[i]; }
@@ -367,11 +347,20 @@ static void upstreamSave() {
 
 // ---------- DNS ----------
 static size_t parseQuery(const uint8_t* pkt, int len, char* out, uint16_t* qtype, int* qend) {
-  if (len < 13) return 0; int i = 12; size_t o = 0;
-  while (i < len) { uint8_t l = pkt[i++]; if (l == 0) break; if (l & 0xC0) return 0;
-    if (o + l + 1 >= 250 || i + l > len) return 0; if (o) out[o++] = '.';
-    for (uint8_t k = 0; k < l; k++) out[o++] = tolower(pkt[i++]); }
-  out[o] = 0; if (i + 4 > len) return 0; *qtype = (pkt[i] << 8) | pkt[i + 1]; *qend = i + 4;
+  if (len < 13) return 0;
+  int i = 12; size_t o = 0;
+  while (i < len) {
+    uint8_t l = pkt[i++];
+    if (l == 0) break;
+    if (l & 0xC0) return 0;
+    if (o + l + 1 >= 250 || i + l > len) return 0;
+    if (o) out[o++] = '.';
+    for (uint8_t k = 0; k < l; k++) out[o++] = tolower(pkt[i++]);
+  }
+  out[o] = 0;
+  if (i + 4 > len) return 0;
+  *qtype = (pkt[i] << 8) | pkt[i + 1];
+  *qend = i + 4;
   if (o > 4 && strncmp(out, "www.", 4) == 0) { memmove(out, out + 4, o - 3); o -= 4; }
   return o;
 }
@@ -385,11 +374,7 @@ static int forwardUpstream(int qlen, int qend) {
   upstreamCli.flush();
   while (upstreamCli.parsePacket() > 0) upstreamCli.flush();
   const uint8_t cid0 = buf[0], cid1 = buf[1];
-#if defined(ESP8266)
-  const uint16_t wid = (uint16_t)ESP.random();
-#else
   const uint16_t wid = (uint16_t)esp_random();
-#endif
   uint8_t q[260]; int ql = qend - 12;
   const bool haveQ = ql > 0 && ql <= (int)sizeof(q) && qend <= qlen;
   if (haveQ) memcpy(q, buf + 12, ql);
@@ -452,7 +437,10 @@ static String htmlEscape(const String& s) {
 
 static void handleStats() {
   uint32_t up = millis() / 1000;
-  char ut[24]; snprintf(ut, sizeof(ut), "%lud %luh %lum", up/86400, (up%86400)/3600, (up%3600)/60);
+  char ut[24]; snprintf(ut, sizeof(ut), "%ud %uh %um",
+                        (unsigned)(up / 86400),
+                        (unsigned)((up % 86400) / 3600),
+                        (unsigned)((up % 3600) / 60));
   String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
              ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
              ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
@@ -496,11 +484,7 @@ static void reopenBlocklist() {
   buildFlashIndex();
 }
 static size_t fsFree() {
-#if defined(ESP8266)
-  FSInfo i; LittleFS.info(i); return i.totalBytes - i.usedBytes;
-#else
   return LittleFS.totalBytes() - LittleFS.usedBytes();
-#endif
 }
 static bool swapKeptLive = false;
 static void beginBlocklistSwap(size_t expected) {
@@ -562,11 +546,8 @@ static void handleUpload() {
     case UPLOAD_FILE_START:
       upAuthOk = web.header(CSRF_HEADER) == CSRF_VALUE && web.authenticate(WEB_USER, webPass.c_str());
       if (!upAuthOk) { Serial.println("[ota] blocklist upload: auth/CSRF check failed"); break; }
-#if defined(ESP8266)
-      upOk = false; beginBlocklistSwap(0);
-#else
-      upOk = false; beginBlocklistSwap(web.clientContentLength());
-#endif
+      upOk = false;
+      beginBlocklistSwap(web.clientContentLength());
       upFile = LittleFS.open("/blocklist.new", "w");
       Serial.printf("[ota] receiving %s\n", u.filename.c_str());
       break;
@@ -603,12 +584,7 @@ static bool fetchBlocklist(String url) {
   url.trim(); if (!url.length()) { updateStatus = "no url set"; return false; }
   Serial.printf("[remote] GET %s\n", url.c_str());
   WiFiClientSecure cs;
-#if defined(ESP8266)
-  cs.setInsecure();
-  cs.setBufferSizes(8192, 1024);
-#else
-  cs.setInsecure();
-#endif
+  cs.setInsecure();                // blocklist isn't secret -> skip cert pinning
   WiFiClient cl;
   HTTPClient http; http.setTimeout(20000);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
@@ -689,12 +665,7 @@ static void handleFwUpload() {
     fwAuthOk = web.header(CSRF_HEADER) == CSRF_VALUE && web.authenticate(WEB_USER, webPass.c_str());
     if (!fwAuthOk) { Serial.println("[fw-ota] auth/CSRF check failed, rejecting flash"); return; }
     Serial.printf("[fw-ota] %s\n", u.filename.c_str());
-#if defined(ESP8266)
-    uint32_t sz = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
-    if (!Update.begin(sz)) Update.printError(Serial);
-#else
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
-#endif
   } else if (u.status == UPLOAD_FILE_WRITE) {
     if (!fwAuthOk) return;
     if (Update.write(u.buf, u.currentSize) != u.currentSize) Update.printError(Serial);
@@ -704,11 +675,7 @@ static void handleFwUpload() {
     else Update.printError(Serial);
   } else if (u.status == UPLOAD_FILE_ABORTED) {
     if (!fwAuthOk) return;
-#if defined(ESP8266)
-    Update.end(false);
-#else
     Update.abort();
-#endif
     Serial.println("[fw-ota] aborted");
   }
 }
@@ -730,13 +697,15 @@ static bool connectWiFi() {
   WiFi.mode(WIFI_STA); WiFi.setSleep(false);
   applyStaticIpConfig();
   WiFi.begin(ssid, pass);
-#if defined(WIFI_TX_POWER) && !defined(ESP8266)
+#if defined(WIFI_TX_POWER)
   WiFi.setTxPower((wifi_power_t)WIFI_TX_POWER);
 #endif
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 30000) { delay(250); Serial.print("."); }
   Serial.println();
 #if CONFIG_IDF_TARGET_ESP32C3 && !defined(WIFI_TX_POWER)
+  // Some C3 SuperMini boards have a badly matched antenna and only work at reduced TX
+  // power (#50). If full power didn't connect, retry once at 8.5 dBm before giving up.
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("WiFi: retrying at 8.5 dBm (C3 SuperMini antenna quirk)");
     WiFi.disconnect(); delay(200);
@@ -793,9 +762,8 @@ static void startConfigPortal() {
   uint8_t mac[6]; WiFi.macAddress(mac);
   char ap[24]; snprintf(ap, sizeof(ap), "C3-AdBlock-%02X%02X", mac[4], mac[5]);
   WiFi.mode(WIFI_AP); WiFi.softAP(ap);
-#if !defined(ESP8266)
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
-#endif
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);  // the phone is right next to it; also avoids the
+                                       // C3 SuperMini antenna quirk that hides the AP (#50)
   IPAddress apIP = WiFi.softAPIP();
   dnsPortal.start(53, "*", apIP);
   web.on("/", handlePortalRoot);
@@ -816,11 +784,7 @@ static void startConfigPortal() {
 void setup() {
   Serial.begin(115200); delay(300);
   Serial.println("\n[esp32-adblock] booting");
-#if defined(ESP8266)
-  if (!LittleFS.begin()) Serial.println("LittleFS FAILED");
-#else
   if (!LittleFS.begin(true)) Serial.println("LittleFS FAILED");
-#endif
   blocklist = LittleFS.open(BLOCKLIST_PATH, "r");
   if (blocklist) {
     numHashes = blocklist.size() / HASH_BYTES;
@@ -834,12 +798,10 @@ void setup() {
   Serial.printf("custom: %d, banned: %d\n", numCustom, numBanned);
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 
-#if defined(ESP8266)
-  const int BOOT_PIN = 0;
-#elif CONFIG_IDF_TARGET_ESP32C3
-  const int BOOT_PIN = 9;
+#if CONFIG_IDF_TARGET_ESP32C3
+  const int BOOT_PIN = 9;     // C3 BOOT button
 #else
-  const int BOOT_PIN = 0;
+  const int BOOT_PIN = 0;     // classic ESP32 BOOT button (GPIO9 is a flash pin there)
 #endif
   pinMode(BOOT_PIN, INPUT_PULLUP);
   if (digitalRead(BOOT_PIN) == LOW) { delay(60);
@@ -859,11 +821,7 @@ void setup() {
     Serial.println("[WARN] secrets.h still has placeholder WEB_PASS/OTA_PASS — set real values via the dashboard.");
 
   dnsServer.begin(DNS_PORT); upstreamCli.begin(0);
-#if defined(ESP8266)
-  web.collectHeaders(CSRF_HEADER);
-#else
   { const char* hdrs[] = { CSRF_HEADER }; web.collectHeaders(hdrs, 1); }
-#endif
   web.on("/", []() { web.send_P(200, "text/html", PAGE); });
   web.on("/stats.json", handleStats);
   web.on("/ban", handleBan);
@@ -977,10 +935,10 @@ void loop() {
   web.handleClient();
   bool busy = handleDns();
   if (!blockingOn && resumeAt && (int32_t)(millis() - resumeAt) >= 0) { blockingOn = true; resumeAt = 0; }
-  if (updateUrl.length()) {
+  if (updateUrl.length()) {               // periodic remote blocklist auto-update
     uint32_t now = millis();
-    if (lastCheckMs == 0) lastCheckMs = now;
+    if (lastCheckMs == 0) lastCheckMs = now;   // skip an immediate fetch on boot
     else if (now - lastCheckMs >= updateIntervalH * 3600000UL) { lastCheckMs = now; fetchBlocklist(updateUrl); }
   }
-  if (!busy) delay(1);
+  if (!busy) delay(1);   // sleep only when idle: full speed under load, cool when quiet
 }
