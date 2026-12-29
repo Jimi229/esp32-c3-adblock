@@ -1,7 +1,5 @@
 #pragma once
-// Dashboard HTML for the ESP32 AdBlocker web UI, kept in its own header so the
-// Arduino IDE preprocessor doesn't choke on the inlined markup (issue #6).
-
+// Dashboard HTML for the ESP32 AdBlocker web UI
 const char PAGE[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>ESP32 AdBlock</title><style>
 :root{
@@ -58,7 +56,7 @@ input[type=file]::file-selector-button:hover{background:#2a3442}
 .row:last-child{margin-bottom:0}
 .row input{flex:1}
 .row .sep{color:var(--text-dim)}
-.hint{color:var(--text-dim);font-size:12px;margin-top:8px;line-height:1.5}
+.hint{color:var(--text-dim);font-size:12px;margin-top:8px;line-height:1.4}
 #credwarn{display:none;background:rgba(248,81,73,.1);border:1px solid rgba(248,81,73,.4);color:#ffb3ae;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px}
 #credwarn code{background:rgba(248,81,73,.15);padding:1px 5px;border-radius:3px}
 #blockbar{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:14px}
@@ -74,7 +72,7 @@ input[type=file]::file-selector-button:hover{background:#2a3442}
 </style></head><body>
 <header><h1>🛡️ ESP32 AdBlock <span id=host></span></h1></header><div class=wrap>
 <div id=credwarn>
-⚠️ <b>Default credentials in use.</b> WEB_PASS/OTA_PASS are still the placeholder values — anyone can read them in the public repo. Set real values below and reflash.
+⚠️ <b>Default credentials in use.</b> WEB_PASS/OTA_PASS are placeholder. Please set real passwords.
 </div>
 <div id=blockbar>
 <span id=blockdot>🛡️</span><b id=blockstate data-on=1>Blocking active</b>
@@ -82,18 +80,15 @@ input[type=file]::file-selector-button:hover{background:#2a3442}
 <button id=pausebtn onclick=togglePause()>Pause</button>
 </div>
 <div class=cards id=sys></div>
-
 <section>
 <h2>Clients</h2>
-<table id=ct><thead><tr><th>Client</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table>
+<table id=ct><thead><tr><th>Client</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table>
 </section>
-
 <section>
 <h2>Custom Blocked Domains</h2>
 <div class=row><input id=dom placeholder="ads.example.com"><button class=primary onclick=addDom()>Block domain</button></div>
 <table id=cl><thead><tr><th>Domain</th><th></th></tr></thead><tbody></tbody></table>
 </section>
-
 <section>
 <h2>Blocklist</h2>
 <div class=row>
@@ -102,19 +97,21 @@ input[type=file]::file-selector-button:hover{background:#2a3442}
   <span id=upmsg style=color:var(--text-dim)></span>
 </div>
 <form id=upf style="display:none"></form>
-<div class=hint>Build <code>blocklist.bin</code> with <code>tools/build_blocklist.py</code>, then upload here — no USB.</div>
-<div class=row style=margin-top:14px>
-  <input id=uurl placeholder="https://host/blocklist.bin">
-  <span class=sep>every</span>
-  <input id=uiv type=number min=1 value=24 style="flex:0 0 70px">
-  <span class=sep>h</span>
-  <button onclick=saveUpd()>Save</button>
-  <button onclick=fetchNow()>Fetch now</button>
-  <span id=ustat style=color:var(--text-dim)>—</span>
-</div>
-<div class=hint>Device pulls a prebuilt <code>blocklist.bin</code> on a schedule (e.g. a GitHub release asset).</div>
-</section>
+<div class=hint>Build blocklist.bin using tools/build_blocklist.py.</div>
 
+<div class=row style="flex-direction:column;align-items:stretch;margin-top:14px;">
+  <input id=uurl placeholder="https://host/blocklist.bin">
+  <div class=row>
+    <span class=sep>every</span>
+    <input id=uiv type=number min=1 value=24 style="flex:0 0 50px">
+    <span class=sep>h</span>
+    <button onclick=saveUpd()>Save</button>
+    <button onclick=fetchNow()>Fetch now</button>
+    <span id=ustat style=color:var(--text-dim)>—</span>
+  </div>
+</div>
+<div class=hint>Scheduled remote pull for blocklist.bin.</div>
+</section>
 <section>
 <h2>Firmware</h2>
 <div class=row>
@@ -123,30 +120,27 @@ input[type=file]::file-selector-button:hover{background:#2a3442}
   <span id=fwmsg style=color:var(--text-dim)></span>
 </div>
 <form id=fwf style="display:none"></form>
-<div class=hint>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code> (<code>c3</code>, <code>esp32dev</code>, ...) — device verifies it and reboots into it.</div>
+<div class=hint>Upload firmware.bin, device will verify and reboot.</div>
 <div class=row style=margin-top:14px>
   <input id=fwurl placeholder="https://github.com/<owner>/<repo>/releases/latest/download/firmware.bin">
   <button onclick=saveFwUrl()>Save</button>
   <button onclick=fetchFwNow()>Fetch now</button>
   <span id=fwstat style=color:var(--text-dim)>—</span>
 </div>
-<div class=hint>Device pulls a prebuilt <code>firmware.bin</code> on demand (manual trigger only). This does <b>not</b> run on a schedule.</div>
+<div class=hint>Manual‑trigger remote firmware OTA, no schedule.</div>
 </section>
-
 <section>
 <h2>Upstream DNS</h2>
 <div class=row>
   <input id=dnsip placeholder="9.9.9.9" style="flex:0 0 160px">
   <button class=primary onclick=saveDns()>Save</button>
-  <button onclick="presetDns('1.1.1.1')">Cloudflare</button>
   <button onclick="presetDns('94.140.14.14')">AdGuard</button>
   <button onclick="dnsMode('router')">Use router's DNS</button>
   <button onclick="dnsMode('reset')">Default (Quad9)</button>
   <span id=dnsmsg style=color:var(--text-dim)></span>
 </div>
-<div class=hint>Where allowed lookups are forwarded. Keep the default if this box is the <i>backup</i> for a Pi-hole/AdGuard your router hands out — forwarding there fails exactly when the backup is needed.</div>
+<div class=hint>DNS server for allowed domain lookups.</div>
 </section>
-
 <section>
 <h2>Static IP</h2>
 <div class=row>
@@ -162,9 +156,8 @@ input[type=file]::file-selector-button:hover{background:#2a3442}
   <button onclick=clearStaticIP()>Use DHCP</button>
   <span id=staticmsg style=color:var(--text-dim)></span>
 </div>
-<div class=hint>Leave blank to use DHCP. Requires reboot to take effect.</div>
+<div class=hint>Leave blank for DHCP. Reboot required.</div>
 </section>
-
 <section>
 <h2>Admin Password</h2>
 <div class=row>
@@ -173,17 +166,15 @@ input[type=file]::file-selector-button:hover{background:#2a3442}
   <button class=primary onclick=savePass()>Change password</button>
   <span id=passmsg style=color:var(--text-dim)></span>
 </div>
-<div class=hint>Stored in NVS, overrides <code>secrets.h</code>. Leave a field blank to keep it unchanged. Device reboots after saving.</div>
+<div class=hint>Saved to NVS, reboot after change.</div>
 </section>
-
 <section>
 <h2>WiFi</h2>
 <div class=row>
   <button class=danger onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button>
 </div>
-<div class=hint>Clears saved WiFi credentials and reboots into the captive-portal setup.</div>
+<div class=hint>Clear WiFi config and enter setup portal.</div>
 </section>
-
 </div><script>
 function fmt(n){return n.toLocaleString()}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -197,11 +188,12 @@ blockdot.textContent=on?'🛡️':'⏸️';
 blockbar.style.borderColor=on?'var(--border)':'var(--warn)';
 blockstate.textContent=on?'Blocking active':(s.resumeIn>0?'Paused — resumes in '+s.resumeIn+'s':'Paused');
 pausebtn.textContent=on?'Pause':'Resume';pausedur.style.display=on?'':'none';
-sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allowed),'a'],['Blocklist',fmt(s.domains)+' domains',''],
-['Clients',s.clients.length,''],['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,'']]
+sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allowed),'a'],
+['Blocklist',fmt(s.domains)+' domains',''],['Clients',s.clients.length,''],
+['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,'']]
 .map(c=>`<div class=card><div class="v ${c[2]}">${c[1]}</div><div class=l>${c[0]}</div></div>`).join('');
 ct.tBodies[0].innerHTML=s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
-`<tr><td>${c.ip}${c.banned?' <span class=tag style=color:#f85149>BANNED</span>':''}</td><td>${c.mac}</td>
+`<tr><td>${c.ip}${c.banned?' <span class=tag style=color:#f85149>BANNED</span>':''}</td>
 <td class=b style=color:var(--danger)>${fmt(c.blocked)}</td><td class=a style=color:var(--accent)>${fmt(c.allowed)}</td>
 <td><button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button></td></tr>`).join('');
 cl.tBodies[0].innerHTML=s.custom.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`).join('')||'<tr><td style=color:#8b949e>none yet</td></tr>';
