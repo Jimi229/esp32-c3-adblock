@@ -127,6 +127,8 @@ jobs:
             ### 烧录提示
             - **首次烧录**：建议先 `erase_flash`，再按上表分段写入。
             - **升级已有设备**：只刷 `firmware.bin`（`0x10000` 或仪表盘 OTA），不动 bootloader/partitions。
+            - **固件远程更新 URL（固定）**：`https://github.com/${{ github.repository }}/releases/latest/download/firmware.bin`
+            - 设备仪表盘 **Firmware — Remote Update** 粘贴此地址，点 **Fetch now** 即可升级到最新正式版。
             - 本 Release **不包含 `littlefs.bin`**。设备启动后请在仪表盘 **Blocklist → Remote auto-update** 填入 `blocklist.bin` 直链，或用 **Blocklist → Upload** 手动上传。
             - 默认凭据来自 `secrets.example.h`。首次登录后请在 **Admin Password** 修改 `WEB_PASS` / `OTA_PASS`，存储于 NVS，后续 OTA 升级不丢失。
             - 长按 BOOT 上电会清 WiFi 和静态 IP，但**不会**清密码；忘密码请 `erase_flash`。
