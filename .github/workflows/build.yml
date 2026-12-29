@@ -3,7 +3,7 @@ name: Build & Release Firmware
 on:
   push:
     branches: [main]
-  tags: ['v*']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -106,6 +106,9 @@ jobs:
             ## ESP32 AdBlock ${{ steps.tag.outputs.name }}
 
             ### 烧录偏移说明
+            > 分区表为双 OTA 布局（otadata + ota_0 + ota_1 + spiffs）
+            > `boot_app0.bin` 是可选 OTA 初始化标记，全新擦除后不加也能启动，量产统一行为建议加上。
+
             #### ESP32-C3
             | 文件 | 偏移 | 说明 |
             | :--- | :--- | :--- |
@@ -133,6 +136,6 @@ jobs:
             - **已有设备升级**：优先使用设备内网页 OTA，填入对应平台 URL；本地烧录只刷对应平台 `firmware-*.bin`。
             - 本 Release **不含 blocklist / spiffs.bin**，域名列表在面板手动上传或配置远程自动更新。
             - 默认凭据来自 `secrets.example.h`，上线后修改管理员与 OTA 密码，保存在 NVS。
-            - 长按 BOOT 上电清除 WiFi 配置，不会清除密码；忘记密码建议全擦 Flash.
+            - 长按 BOOT 上电清除 WiFi 配置，不会清除密码；忘记密码建议全擦 Flash。
           files: release-artifacts/**/*.bin
           generate_release_notes: false
