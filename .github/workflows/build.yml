@@ -39,6 +39,20 @@ jobs:
       - name: Placeholder secrets
         run: cp src/secrets.example.h src/secrets.h
 
+      - name: Generate version header
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            V="${{ github.ref_name }}"
+          else
+            V="dev-${GITHUB_SHA::7}"
+          fi
+          {
+            echo "#pragma once"
+            echo "#define FW_VERSION \"$V\""
+            echo "#define FW_BUILD \"$(date -u +%Y-%m-%d %H:%M UTC)\""
+          } > src/version.h
+          cat src/version.h
+
       - run: pio run -e ${{ matrix.env }}
 
       - name: Rename binaries with platform suffix
