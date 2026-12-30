@@ -882,10 +882,20 @@ void setup() {
     if (web.hasArg("v")) firmwareUpdateVer = web.arg("v");
     saveFirmwareUpdateCfg();
 
-    // The stored URL is a template containing {ver}; resolve it before downloading.
+    // Resolve either {ver} templates or an existing /download/vX.Y.Z/ version path.
     String downloadUrl = firmwareUpdateUrl;
     if (downloadUrl.indexOf("{ver}") >= 0) {
       downloadUrl.replace("{ver}", firmwareUpdateVer);
+    } else if (firmwareUpdateVer.length()) {
+      int dl = downloadUrl.indexOf("/download/");
+      if (dl >= 0) {
+        int verStart = dl + 10;
+        int verEnd = downloadUrl.indexOf('/', verStart);
+        if (verEnd > verStart) {
+          downloadUrl = downloadUrl.substring(0, verStart) + firmwareUpdateVer +
+                        downloadUrl.substring(verEnd);
+        }
+      }
     }
     fetchFirmware(downloadUrl);
     web.send(200, "text/plain", firmwareUpdateStatus);
