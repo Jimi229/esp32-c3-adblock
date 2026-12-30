@@ -15,11 +15,23 @@
 #include <HTTPUpdate.h>        // remote firmware update
 #include <ESPmDNS.h>
 #include <Update.h>            // firmware OTA
+#include <esp_ota_ops.h>       // running OTA partition label
 #include <Preferences.h>       // NVS store for provisioned WiFi creds
 #include "lwip/etharp.h"
 #include "lwip/netif.h"
 #include "secrets.h"   // WIFI_SSID / WIFI_PASS — used only as a FALLBACK if no creds
                        // have been provisioned via the captive portal (copy secrets.example.h)
+
+// Build version: CI writes src/version.h; local builds fall back to "dev".
+#if __has_include("version.h")
+#include "version.h"
+#endif
+#ifndef FW_VERSION
+#define FW_VERSION "dev"
+#endif
+#ifndef FW_BUILD
+#define FW_BUILD __DATE__ " " __TIME__
+#endif
 
 // ---- config ----
 #ifndef UPSTREAM_IP
@@ -441,6 +453,8 @@ static void handleStats() {
                         (unsigned)(up / 86400),
                         (unsigned)((up % 86400) / 3600),
                         (unsigned)((up % 3600) / 60));
+  const esp_partition_t* runPart = esp_ota_get_running_partition();
+  const char* slot = runPart ? runPart->label : "";
   String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
              ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
              ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
@@ -454,6 +468,8 @@ static void handleStats() {
              ",\"blocking\":" + (blockingOn ? "true" : "false") +
              ",\"resumeIn\":" + (uint32_t)(!blockingOn && resumeAt ? (resumeAt - millis()) / 1000 : 0) +
              ",\"defcreds\":" + ((webPass == "CHANGE_ME_WEB_PASSWORD" || otaPass == "CHANGE_ME_OTA_PASSWORD") ? "true" : "false") +
+             ",\"ver\":\"" + jesc(FW_VERSION) + "\",\"build\":\"" + jesc(FW_BUILD) +
+             "\",\"chip\":\"" + jesc(ESP.getChipModel()) + "\",\"slot\":\"" + jesc(slot) + "\"" +
              ",\"clients\":[";
   for (int i = 0; i < numClients; i++) { Dev& c = clients[i]; IPAddress ip(c.ip);
     j += (i ? "," : ""); j += "{\"ip\":\"" + ip.toString() + "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed + ",\"banned\":" + (c.banned?"true":"false") + "}"; }
