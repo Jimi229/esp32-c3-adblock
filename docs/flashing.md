@@ -37,5 +37,3 @@ https://github.com/Jimi229/esp32-c3-adblock/releases/latest/download/firmware-es
 - 本 Release 不含 blocklist / `spiffs.bin`，域名列表在面板手动上传或配置远程自动更新。
 - 默认凭据来自 `secrets.example.h`，上线后修改管理员与 OTA 密码，保存在 NVS。
 - 长按 BOOT 上电清除 WiFi 配置，不会清除密码；忘记密码建议全擦 Flash。
-
-> （注：部分内容由豆包 AI 生成）
