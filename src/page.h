@@ -408,9 +408,12 @@ async function load(){
 
   if(document.activeElement!==q('uurl'))  q('uurl').value=s.upurl||'';
   if(document.activeElement!==q('uiv'))   q('uiv').value=s.upiv||24;
-  if(document.activeElement!==q('fwurl')) q('fwurl').value=s.fwurl||'';
-  if(document.activeElement!==q('fwver')) q('fwver').value=s.fwver||'';
-  updateFwPreview();
+  const fwEditing = document.activeElement===q('fwurl') || document.activeElement===q('fwver');
+  if(!fwEditing){
+    q('fwurl').value=s.fwurl||'';
+    q('fwver').value=s.fwver||'';
+    updateFwPreview();
+  }
   if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
   if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
