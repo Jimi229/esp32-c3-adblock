@@ -881,7 +881,13 @@ void setup() {
     if (web.hasArg("u") && web.arg("u").length()) firmwareUpdateUrl = web.arg("u");
     if (web.hasArg("v")) firmwareUpdateVer = web.arg("v");
     saveFirmwareUpdateCfg();
-    fetchFirmware(firmwareUpdateUrl);
+
+    // The stored URL is a template containing {ver}; resolve it before downloading.
+    String downloadUrl = firmwareUpdateUrl;
+    if (downloadUrl.indexOf("{ver}") >= 0) {
+      downloadUrl.replace("{ver}", firmwareUpdateVer);
+    }
+    fetchFirmware(downloadUrl);
     web.send(200, "text/plain", firmwareUpdateStatus);
   });
   web.on("/setdns", []() {
