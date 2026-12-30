@@ -92,6 +92,7 @@ String updateStatus = "never";
 
 // remote firmware update (manual trigger only, no schedule)
 String firmwareUpdateUrl = "";
+String firmwareUpdateVer = "";
 String firmwareUpdateStatus = "never";
 
 // WiFi provisioning (captive portal)
@@ -464,7 +465,8 @@ static void handleStats() {
              ",\"staticGw\":\"" + (staticIpEnabled ? staticGw.toString() : String("")) + "\"" +
              ",\"staticDns\":\"" + (staticIpEnabled ? staticDns.toString() : String("")) + "\"" +
              ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
-             ",\"fwurl\":\"" + jesc(firmwareUpdateUrl) + "\",\"fwstat\":\"" + jesc(firmwareUpdateStatus) + "\"" +
+             ",\"fwurl\":\"" + jesc(firmwareUpdateUrl) + "\",\"fwver\":\"" + jesc(firmwareUpdateVer) +
+             "\",\"fwstat\":\"" + jesc(firmwareUpdateStatus) + "\"" +
              ",\"blocking\":" + (blockingOn ? "true" : "false") +
              ",\"resumeIn\":" + (uint32_t)(!blockingOn && resumeAt ? (resumeAt - millis()) / 1000 : 0) +
              ",\"defcreds\":" + ((webPass == "CHANGE_ME_WEB_PASSWORD" || otaPass == "CHANGE_ME_OTA_PASSWORD") ? "true" : "false") +
@@ -631,13 +633,19 @@ static bool fetchBlocklist(String url) {
 static void loadFirmwareUpdateCfg() {
   File f = LittleFS.open("/fwupdate.cfg", "r");
   if (!f) return;
-  firmwareUpdateUrl = f.readStringUntil('\n'); firmwareUpdateUrl.trim();
+  firmwareUpdateUrl = f.readStringUntil('\n');
+  firmwareUpdateUrl.trim();
+  firmwareUpdateVer = f.readStringUntil('\n');
+  firmwareUpdateVer.trim();
+  // Backward compatibility: old fwupdate.cfg has only one line.
+  if (!firmwareUpdateVer.length()) firmwareUpdateVer = "";
   f.close();
 }
 static void saveFirmwareUpdateCfg() {
   File f = LittleFS.open("/fwupdate.cfg", "w");
   if (!f) return;
   f.println(firmwareUpdateUrl);
+  f.println(firmwareUpdateVer);
   f.close();
 }
 static void fetchFirmware(String url) {
@@ -864,12 +872,14 @@ void setup() {
   web.on("/setfwurl", []() {
     if (!requireAuth()) return;
     if (web.hasArg("u")) firmwareUpdateUrl = web.arg("u");
+    if (web.hasArg("v")) firmwareUpdateVer = web.arg("v");
     saveFirmwareUpdateCfg();
     web.send(200, "text/plain", "ok");
   });
   web.on("/fetchfw", []() {
     if (!requireAuth()) return;
     if (web.hasArg("u") && web.arg("u").length()) firmwareUpdateUrl = web.arg("u");
+    if (web.hasArg("v")) firmwareUpdateVer = web.arg("v");
     saveFirmwareUpdateCfg();
     fetchFirmware(firmwareUpdateUrl);
     web.send(200, "text/plain", firmwareUpdateStatus);
