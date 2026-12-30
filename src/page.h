@@ -236,7 +236,8 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
     </div>
     <form id=fwf style="display:none"></form>
     <div class=form-row>
-      <div class=field><label>Remote URL</label><input id=fwurl placeholder="https://example.com/firmware.bin"></div>
+      <div class=field><label>Remote URL</label><input id=fwurl placeholder="https://ghproxy.net/https://github.com/.../download/{ver}/firmware-esp32dev.bin"></div>
+      <div class=field style="flex:0 0 150px"><label>Version</label><input id=fwver placeholder="v1.2.3"></div>
     </div>
     <div class=actions>
       <button class=btn onclick=saveFwUrl()>Save URL</button>
@@ -408,6 +409,7 @@ async function load(){
   if(document.activeElement!==q('uurl'))  q('uurl').value=s.upurl||'';
   if(document.activeElement!==q('uiv'))   q('uiv').value=s.upiv||24;
   if(document.activeElement!==q('fwurl')) q('fwurl').value=s.fwurl||'';
+  if(document.activeElement!==q('fwver')) q('fwver').value=s.fwver||'';
   if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
   if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
@@ -457,16 +459,27 @@ function fetchNow(){
 }
 
 /* ---------- firmware ---------- */
+function fwResolvedUrl(){
+  const tpl=q('fwurl').value.trim();
+  const ver=q('fwver').value.trim();
+  return tpl.includes('{ver}') ? tpl.replaceAll('{ver}',encodeURIComponent(ver)) : tpl;
+}
+
 function saveFwUrl(){
   stat(q('fwstat'),'saving…','busy');
-  req('/setfwurl?u='+encodeURIComponent(q('fwurl').value.trim()))
+  const u=encodeURIComponent(q('fwurl').value.trim());
+  const v=encodeURIComponent(q('fwver').value.trim());
+  req('/setfwurl?u='+u+'&v='+v)
     .then(()=>{stat(q('fwstat'),'saved','ok');load();})
     .catch(e=>stat(q('fwstat'),'✗ '+e.message,'err'));
 }
 
 function fetchFwNow(){
+  const url=fwResolvedUrl();
+  if(!url){ stat(q('fwstat'),'set URL first','err'); return; }
   stat(q('fwstat'),'fetching…','busy');
-  req('/fetchfw?u='+encodeURIComponent(q('fwurl').value.trim()))
+  const v=encodeURIComponent(q('fwver').value.trim());
+  req('/fetchfw?u='+encodeURIComponent(url)+'&v='+v)
     .then(t=>{stat(q('fwstat'),t||'flashing…','ok');load();})
     .catch(e=>stat(q('fwstat'),'✗ '+e.message,'err'));
 }
