@@ -48,6 +48,17 @@ header{
 }
 .brand .t{font-size:15px;font-weight:700;letter-spacing:.2px}
 .brand .s{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ver:empty{display:none}
+#ver::before{content:"·";margin:0 6px;color:var(--dim-2)}
+#ver{color:var(--blue);font-variant-numeric:tabular-nums}
+.fwmeta{
+  display:flex;flex-wrap:wrap;gap:5px 14px;align-items:center;
+  margin:0 0 14px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);
+  background:rgba(255,255,255,.025);font-size:12px;color:var(--dim);
+}
+.fwmeta b{color:var(--fg);font-weight:650}
+.fwmeta .mono{color:var(--blue);font-size:12px}
+.fwmeta .sep{color:var(--dim-2)}
 .status{
   display:flex;align-items:center;gap:10px;
   padding:6px 8px 6px 12px;border-radius:999px;
@@ -178,7 +189,7 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
 <header>
   <div class="brand">
     <div class="logo">🛡️</div>
-    <div><div class="t">ESP32 AdBlock</div><div class="s" id=host>connecting…</div></div>
+    <div><div class="t">ESP32 AdBlock</div><div class="s"><span id=host>connecting…</span><span id=ver></span></div></div>
   </div>
   <div class="status" id=blockbar>
     <span class="dot" id=blockdot></span>
@@ -218,6 +229,7 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
   <section class=sec>
     <h2>Firmware</h2>
     <p class=desc>Upload a local build, or pull one from a URL.</p>
+    <div class=fwmeta id=fwinfo>Loading version…</div>
     <div class=form-row>
       <div class=field><label>Local image</label><input type=file id=fwb accept=.bin></div>
       <button class="btn primary" onclick="document.getElementById('fwf').requestSubmit()">Flash</button>
@@ -354,6 +366,10 @@ async function load(){
   try{ s=await (await fetch('/stats.json')).json(); }catch(e){ return; }
 
   q('host').textContent='@ '+s.ip;
+  q('ver').textContent=[s.ver,s.chip,s.slot].filter(Boolean).join(' · ');
+  q('fwinfo').innerHTML=s.ver
+    ? `Current <b class=mono>${esc(s.ver)}</b><span class=sep>|</span>${esc(s.chip||'')}${s.slot?' · '+esc(s.slot):''}${s.build?'<span class=sep>|</span>built '+esc(s.build):''}`
+    : 'Version info unavailable (older firmware)';
   q('credwarn').style.display=s.defcreds?'flex':'none';
 
   const on=s.blocking!==false;
