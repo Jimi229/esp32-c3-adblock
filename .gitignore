@@ -15,6 +15,9 @@ data/blocklist.bin
 # WiFi credentials (copy src/secrets.example.h -> src/secrets.h)
 src/secrets.h
 
+# Generated firmware version (CI writes it)
+src/version.h
+
 # Backups / scratch
 *.bak
 
