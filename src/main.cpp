@@ -1022,7 +1022,7 @@ void setup() {
 
   dnsServer.begin(DNS_PORT); upstreamCli.begin(0);
   { const char* hdrs[] = { CSRF_HEADER }; web.collectHeaders(hdrs, 1); }
-  web.on("/", []() { web.send_P(200, "text/html", PAGE); });
+  web.on("/", []() { web.send(200, "text/html", FPSTR(PAGE)); });
   web.on("/stats.json", handleStats);
   web.on("/ban", handleBan);
   web.on("/addblock", []() { if (!requireAuth()) return; addCustom(web.arg("d")); web.send(200, "text/plain", "ok"); });
