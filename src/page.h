@@ -437,7 +437,7 @@ async function load(){
     q('fwver').value=s.fwver||'';
     updateFwPreview();
   }
-  if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dnsText||s.dns||'';
+  if(document.activeElement!==q('dnsip') && !q('dnsip').dataset.dirty) q('dnsip').value=s.dnsText||s.dns||'';
   if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
   renderDnsList(s.dnsList||[]);
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
@@ -599,13 +599,15 @@ function renderDnsList(list){
 
 function saveDns(){
   const v=q('dnsip').value.trim();
+  q('dnsip').dataset.dirty='0';
   if(!v) return;
   req('/setdns?ips='+encodeURIComponent(v))
     .then(()=>{stat(q('dnsmsg'),'saved','ok');load();})
     .catch(e=>stat(q('dnsmsg'),'✗ '+e.message,'err'));
 }
 
-function presetDns(ip){ q('dnsip').value=ip; saveDns(); }
+q('dnsip').addEventListener('input',()=>{q('dnsip').dataset.dirty='1';});
+function presetDns(ip){ q('dnsip').value=ip; q('dnsip').dataset.dirty='0'; saveDns(); }
 function dnsMode(m){ req('/setdns?'+m+'=1').then(load).catch(e=>alert('✗ '+e.message)); }
 
 function saveStaticIP(){
