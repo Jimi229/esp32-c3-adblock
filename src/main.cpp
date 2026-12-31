@@ -41,7 +41,7 @@
 #define UPSTREAM_PORT 53
 #endif
 static const IPAddress UPSTREAM(UPSTREAM_IP);   // compile-time fallback
-static IPAddress upstreamDns;          // primary/legacy upstream, see upstreamApply()
+static IPAddress upstreamDns;          // runtime upstream, see upstreamApply()
 static const uint16_t DNS_PORT = 53;
 static const char* BLOCKLIST_PATH = "/blocklist.bin";
 static const int HASH_BYTES = 5;
@@ -327,77 +327,37 @@ static Dev* getClient(uint32_t ip) {
 
 // ---------- upstream resolver ----------
 enum UpstreamMode { UP_BUILTIN, UP_ROUTER, UP_CUSTOM };
-static const uint8_t MAX_UPSTREAMS = 4;
-struct UpstreamEntry {
-  IPAddress ip;
-  uint32_t lastMs=0,lastOk=0;
-  uint32_t requested=0, answered=0;
-  bool valid=false,lastSuccess=false;
-};
 static UpstreamMode upstreamMode = UP_BUILTIN;
-static IPAddress upstreamSaved;
-static IPAddress upstreamSavedList[MAX_UPSTREAMS];
-static uint8_t upstreamCountSaved = 0;
-static const char* upstreamSource = "built-in";
-static UpstreamEntry upstreamList[MAX_UPSTREAMS];
-static uint8_t upstreamCount = 0;
-static uint32_t lastDnsProbe = 0;
-static bool dnsProbeActive = false;
-static uint32_t dnsProbeStart = 0;
-static uint32_t dnsProbeSentAt[MAX_UPSTREAMS];
-static bool dnsProbePending[MAX_UPSTREAMS];
+static IPAddress    upstreamSaved;
+static const char*  upstreamSource = "built-in";
 static bool usableResolver(const IPAddress& ip) { return (uint32_t)ip != 0 && (uint32_t)ip != 0xFFFFFFFF; }
-static void clearUpstreamList() { upstreamCount=0; for(uint8_t i=0;i<MAX_UPSTREAMS;i++){upstreamList[i].valid=false;upstreamList[i].lastSuccess=false;upstreamList[i].lastMs=0;upstreamList[i].lastOk=0;upstreamList[i].requested=0;upstreamList[i].answered=0;} }
-static bool addUpstream(const IPAddress& ip) { if(!usableResolver(ip))return false; for(uint8_t i=0;i<upstreamCount;i++)if(upstreamList[i].ip==ip)return false; if(upstreamCount>=MAX_UPSTREAMS)return false; upstreamList[upstreamCount].ip=ip;upstreamList[upstreamCount].valid=true;upstreamList[upstreamCount].lastSuccess=false;upstreamList[upstreamCount].lastMs=0;upstreamList[upstreamCount].lastOk=0;upstreamList[upstreamCount].requested=0;upstreamList[upstreamCount].answered=0;upstreamCount++;return true; }
 static void upstreamApply() {
-  const IPAddress self=WiFi.localIP();
-  clearUpstreamList();
-  if(upstreamMode==UP_CUSTOM){
-    upstreamDns=upstreamSaved;
-    upstreamSource="custom";
-    if(upstreamCountSaved>0) {
-      for(uint8_t i=0;i<upstreamCountSaved;i++) addUpstream(upstreamSavedList[i]);
-    } else if((uint32_t)upstreamSaved!=0) {
-      addUpstream(upstreamSaved);
-    }
-    return;
+  const IPAddress self = WiFi.localIP();
+  if (upstreamMode == UP_CUSTOM) { upstreamDns = upstreamSaved; upstreamSource = "custom"; return; }
+  if (upstreamMode == UP_ROUTER) {
+    const IPAddress dhcp = WiFi.dnsIP(), gw = WiFi.gatewayIP();
+    if ((uint32_t)dhcp != 0 && dhcp != self) { upstreamDns = dhcp; upstreamSource = "router (dhcp)"; return; }
+    if ((uint32_t)gw != 0 && gw != self)     { upstreamDns = gw;   upstreamSource = "router (gateway)"; return; }
   }
-  if(upstreamMode==UP_ROUTER){
-    const IPAddress dhcp=WiFi.dnsIP(),gw=WiFi.gatewayIP();
-    if((uint32_t)dhcp!=0&&dhcp!=self){upstreamDns=dhcp;upstreamSource="router (dhcp)";addUpstream(dhcp);return;}
-    if((uint32_t)gw!=0&&gw!=self){upstreamDns=gw;upstreamSource="router (gateway)";addUpstream(gw);return;}
-  }
-  upstreamDns=UPSTREAM;upstreamSource="built-in";addUpstream(UPSTREAM);
+  upstreamDns = UPSTREAM; upstreamSource = "built-in";
 }
 static void upstreamLoad() {
-  upstreamMode=UP_BUILTIN;
-  upstreamCountSaved=0;
-  File f=LittleFS.open("/upstream.cfg","r");
-  if(!f){upstreamApply();return;}
-  bool hasIp=false;
-  while(f.available()){
-    String line=f.readStringUntil('\n');line.trim();
-    if(!line.length()||line.startsWith("#"))continue;
-    if(line=="router"){upstreamMode=UP_ROUTER;continue;}
+  upstreamMode = UP_BUILTIN;
+  File f = LittleFS.open("/upstream.cfg", "r");
+  if (f) {
+    String l = f.readStringUntil('\n'); l.trim(); f.close();
     IPAddress ip;
-    if(ip.fromString(line)&&usableResolver(ip)){
-      if(!hasIp){upstreamSaved=ip;upstreamMode=UP_CUSTOM;hasIp=true;}
-      if(upstreamCountSaved<MAX_UPSTREAMS) upstreamSavedList[upstreamCountSaved++]=ip;
-      addUpstream(ip);
-    }
+    if (l == "router") upstreamMode = UP_ROUTER;
+    else if (l.length() && ip.fromString(l) && usableResolver(ip)) { upstreamSaved = ip; upstreamMode = UP_CUSTOM; }
   }
-  f.close();
-  if(upstreamCount==0) upstreamApply();
-  else {upstreamDns=upstreamList[0].ip;upstreamSource=upstreamMode==UP_ROUTER?"router":"custom";}
+  upstreamApply();
 }
 static void upstreamSave() {
-  if(upstreamMode==UP_BUILTIN){LittleFS.remove("/upstream.cfg");return;}
-  File f=LittleFS.open("/upstream.cfg","w");if(!f)return;
-  if(upstreamMode==UP_ROUTER) f.println("router");
-  else for(uint8_t i=0;i<upstreamCountSaved;i++) f.println(upstreamSavedList[i].ip.toString());
-  f.close();
+  if (upstreamMode == UP_BUILTIN) { LittleFS.remove("/upstream.cfg"); return; }
+  File f = LittleFS.open("/upstream.cfg", "w"); if (!f) return;
+  f.println(upstreamMode == UP_ROUTER ? String("router") : upstreamSaved.toString()); f.close();
 }
-static String upstreamConfigText() { if(upstreamMode==UP_ROUTER)return "router";String out;for(uint8_t i=0;i<upstreamCount;i++){if(i)out+="\n";out+=upstreamList[i].ip.toString();}return out; }
+
 // ---------- DNS ----------
 static size_t parseQuery(const uint8_t* pkt, int len, char* out, uint16_t* qtype, int* qend) {
   if (len < 13) return 0;
@@ -423,144 +383,30 @@ static int buildBlocked(int qend, uint16_t qtype) {
   const uint8_t ans[] = {0xC0,0x0C, 0,1, 0,1, 0,0,1,0x2C, 0,4, 0,0,0,0};
   memcpy(buf + qend, ans, sizeof(ans)); return qend + sizeof(ans);
 }
-struct DnsWait {
-  uint16_t id=0;
-  uint32_t start=0;
-  uint8_t qlen=0;
-  uint8_t q[260]={};
-  bool active=false;
-  IPAddress clientIp;
-  uint16_t clientPort=0;
-  uint8_t pending[MAX_UPSTREAMS]={};
-  uint32_t sentAt[MAX_UPSTREAMS]={};
-};
-static DnsWait dnsWait;
-static uint16_t dnsNextId=1;
-
-static void dnsFinishTimeout() {
-  if(!dnsWait.active) return;
-  for(uint8_t i=0;i<upstreamCount;i++) {
-    if(dnsWait.pending[i]) {
-      dnsWait.pending[i]=false;
-      upstreamList[i].lastSuccess=false;
-    }
-  }
-  dnsWait.active=false;
-}
-
-static int forwardUpstream(int qlen, int qend, IPAddress cip, uint16_t cport) {
-  if(upstreamCount==0 || dnsWait.active || qlen<13 || qlen>(int)sizeof(dnsWait.q)) return 0;
+static int forwardUpstream(int qlen, int qend) {
   upstreamCli.flush();
-  while(upstreamCli.parsePacket()>0) upstreamCli.flush();
-
-  const uint8_t cid0=buf[0], cid1=buf[1];
-  const uint16_t wid=dnsNextId++;
-  const int ql=qend-12;
-  dnsWait={};
-  dnsWait.id=wid;
-  dnsWait.start=millis();
-  dnsWait.qlen=(uint8_t)ql;
-  dnsWait.active=true;
-  dnsWait.clientIp=cip;
-  dnsWait.clientPort=cport;
-  if(ql>0 && ql<=(int)sizeof(dnsWait.q)) memcpy(dnsWait.q,buf+12,ql);
-
-  for(uint8_t i=0;i<upstreamCount;i++) {
-    dnsWait.pending[i]=true;
-    dnsWait.sentAt[i]=millis();
-    upstreamList[i].requested++;
-    buf[0]=wid>>8; buf[1]=wid&0xFF;
-    upstreamCli.beginPacket(upstreamList[i].ip,UPSTREAM_PORT);
-    upstreamCli.write(buf,qlen);
-    upstreamCli.endPacket();
+  while (upstreamCli.parsePacket() > 0) upstreamCli.flush();
+  const uint8_t cid0 = buf[0], cid1 = buf[1];
+  const uint16_t wid = (uint16_t)esp_random();
+  uint8_t q[260]; int ql = qend - 12;
+  const bool haveQ = ql > 0 && ql <= (int)sizeof(q) && qend <= qlen;
+  if (haveQ) memcpy(q, buf + 12, ql);
+  buf[0] = wid >> 8; buf[1] = wid & 0xFF;
+  upstreamCli.beginPacket(upstreamDns, UPSTREAM_PORT); upstreamCli.write(buf, qlen); upstreamCli.endPacket();
+  const uint32_t t0 = millis();
+  while (millis() - t0 < 1000) {
+    int sz = upstreamCli.parsePacket();
+    if (sz <= 0) { delay(1); continue; }
+    const bool fromUp = upstreamCli.remoteIP() == upstreamDns && upstreamCli.remotePort() == UPSTREAM_PORT;
+    int n = upstreamCli.read(buf, sizeof(buf));
+    upstreamCli.flush();
+    if (!fromUp || n < 12 || sz > (int)sizeof(buf)) continue;
+    if (buf[0] != (wid >> 8) || buf[1] != (wid & 0xFF)) continue;
+    if (haveQ && (n < 12 + ql || memcmp(buf + 12, q, ql) != 0)) continue;
+    buf[0] = cid0; buf[1] = cid1;
+    return n;
   }
-  buf[0]=cid0; buf[1]=cid1;
   return 0;
-}
-
-static void pollDnsResponses() {
-  if(!dnsWait.active) return;
-  if(millis()-dnsWait.start>=1000) { dnsFinishTimeout(); return; }
-
-  while(upstreamCli.parsePacket()>0) {
-    IPAddress remote=upstreamCli.remoteIP();
-    uint16_t rp=upstreamCli.remotePort();
-    int n=upstreamCli.read(buf,sizeof(buf));
-    upstreamCli.flush();
-    if(n<12 || rp!=UPSTREAM_PORT) continue;
-    if(buf[0]!=(dnsWait.id>>8) || buf[1]!=(dnsWait.id&0xFF)) continue;
-    if(dnsWait.qlen>0 && (n<12+dnsWait.qlen || memcmp(buf+12,dnsWait.q,dnsWait.qlen)!=0)) continue;
-
-    int idx=-1;
-    for(uint8_t i=0;i<upstreamCount;i++) {
-      if(dnsWait.pending[i] && remote==upstreamList[i].ip) { idx=i; break; }
-    }
-    if(idx<0) continue;
-
-    uint32_t el=millis()-dnsWait.sentAt[idx];
-    upstreamList[idx].lastMs=el;
-    upstreamList[idx].lastSuccess=true;
-    upstreamList[idx].lastOk=millis();
-    upstreamList[idx].answered++;
-    dnsWait.pending[idx]=false;
-
-    // The first valid answer is returned immediately; late answers are ignored.
-    uint8_t cid0=buf[0], cid1=buf[1];
-    buf[0]=cid0; buf[1]=cid1;
-    dnsServer.beginPacket(dnsWait.clientIp,dnsWait.clientPort);
-    dnsServer.write(buf,n);
-    dnsServer.endPacket();
-    dnsWait.active=false;
-    break;
-  }
-}
-
-static void startDnsProbe() {
-  if(upstreamCount==0 || dnsProbeActive || millis()-lastDnsProbe<30000) return;
-  lastDnsProbe=millis();
-  dnsProbeActive=true;
-  dnsProbeStart=millis();
-  const uint16_t wid=(uint16_t)esp_random();
-  uint8_t query[]={0,0,1,0,0,1,0,0,0,0,0,0,7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
-  query[0]=wid>>8; query[1]=wid&0xFF;
-  upstreamCli.flush();
-  while(upstreamCli.parsePacket()>0) upstreamCli.flush();
-  for(uint8_t i=0;i<upstreamCount;i++) {
-    dnsProbePending[i]=true;
-    dnsProbeSentAt[i]=millis();
-    upstreamList[i].requested++;
-    upstreamCli.beginPacket(upstreamList[i].ip,UPSTREAM_PORT);
-    upstreamCli.write(query,sizeof(query));
-    upstreamCli.endPacket();
-  }
-}
-
-static void pollDnsProbe() {
-  if(!dnsProbeActive) return;
-  if(millis()-dnsProbeStart>=300) {
-    for(uint8_t i=0;i<upstreamCount;i++) if(dnsProbePending[i]) {
-      dnsProbePending[i]=false;
-      upstreamList[i].lastSuccess=false;
-    }
-    dnsProbeActive=false;
-    return;
-  }
-  while(upstreamCli.parsePacket()>0) {
-    IPAddress remote=upstreamCli.remoteIP();
-    int n=upstreamCli.read(buf,sizeof(buf));
-    upstreamCli.flush();
-    if(n<12 || upstreamCli.remotePort()!=UPSTREAM_PORT) continue;
-    for(uint8_t i=0;i<upstreamCount;i++) {
-      if(dnsProbePending[i] && remote==upstreamList[i].ip) {
-        upstreamList[i].lastMs=millis()-dnsProbeSentAt[i];
-        upstreamList[i].lastSuccess=true;
-        upstreamList[i].lastOk=millis();
-        upstreamList[i].answered++;
-        dnsProbePending[i]=false;
-        break;
-      }
-    }
-  }
 }
 static bool handleDns() {
   bool did = false;
@@ -575,18 +421,9 @@ static bool handleDns() {
     bool ban = c && c->banned;
     bool blocked = ban || (blockingOn && dl && numHashes && isBlocked(domain));
     int rlen;
-    if (blocked) {
-      rlen = buildBlocked(qend, qtype);
-      totalBlocked++;
-      if (c) c->blocked++;
-      dnsServer.beginPacket(cip, cport);
-      dnsServer.write(buf, rlen);
-      dnsServer.endPacket();
-    } else if(!dnsWait.active) {
-      rlen = forwardUpstream(qlen, qend, cip, cport);
-      totalAllowed++;
-      if (c) c->allowed++;
-    }
+    if (blocked) { rlen = buildBlocked(qend, qtype); totalBlocked++; if (c) c->blocked++; }
+    else         { rlen = forwardUpstream(qlen, qend);     totalAllowed++; if (c) c->allowed++; }
+    if (rlen > 0) { dnsServer.beginPacket(cip, cport); dnsServer.write(buf, rlen); dnsServer.endPacket(); }
   }
   return did;
 }
@@ -619,23 +456,10 @@ static void handleStats() {
                         (unsigned)((up % 3600) / 60));
   const esp_partition_t* runPart = esp_ota_get_running_partition();
   const char* slot = runPart ? runPart->label : "";
-  String dnsJson;
-  for (uint8_t i = 0; i < upstreamCount; i++) {
-    if (i) dnsJson += ",";
-    uint32_t requested = upstreamList[i].requested;
-    uint32_t answered = upstreamList[i].answered;
-    uint8_t rate = requested ? (uint8_t)((answered * 100 + requested / 2) / requested) : 0;
-    dnsJson += "{\"ip\":\"" + upstreamList[i].ip.toString() + "\",\"ms\":" +
-               String(upstreamList[i].lastSuccess ? upstreamList[i].lastMs : 0) +
-               ",\"ok\":" + String(upstreamList[i].lastSuccess ? "true" : "false") +
-               ",\"req\":" + String(requested) +
-               ",\"ans\":" + String(answered) +
-               ",\"rate\":" + String(rate) + "}";
-  }
   String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
              ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
              ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
-             ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\",\"dnsText\":\"" + jesc(upstreamConfigText()) + "\",\"dnsList\":[" + dnsJson + "]" +
+             ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
              ",\"staticIp\":\"" + (staticIpEnabled ? staticIp.toString() : String("")) + "\"" +
              ",\"staticMask\":\"" + (staticIpEnabled ? staticMask.toString() : String("")) + "\"" +
              ",\"staticGw\":\"" + (staticIpEnabled ? staticGw.toString() : String("")) + "\"" +
@@ -1022,7 +846,7 @@ void setup() {
 
   dnsServer.begin(DNS_PORT); upstreamCli.begin(0);
   { const char* hdrs[] = { CSRF_HEADER }; web.collectHeaders(hdrs, 1); }
-  web.on("/", []() { web.send(200, "text/html", FPSTR(PAGE)); });
+  web.on("/", []() { web.send_P(200, "text/html", PAGE); });
   web.on("/stats.json", handleStats);
   web.on("/ban", handleBan);
   web.on("/addblock", []() { if (!requireAuth()) return; addCustom(web.arg("d")); web.send(200, "text/plain", "ok"); });
@@ -1080,34 +904,16 @@ void setup() {
     if (!requireAuth()) return;
     if (web.hasArg("reset")) upstreamMode = UP_BUILTIN;
     else if (web.hasArg("router")) upstreamMode = UP_ROUTER;
-    else if (web.hasArg("ips") || web.hasArg("ip")) {
-      String raw = web.hasArg("ips") ? web.arg("ips") : web.arg("ip");
-      raw.replace(",", "\n"); raw.replace(";", "\n");
-      clearUpstreamList();
-      upstreamCountSaved=0;
-      upstreamSaved=IPAddress();
-      bool first = true; IPAddress firstIp; int added = 0; int start = 0;
-      while (start <= (int)raw.length()) {
-        int end = raw.indexOf('\n', start); if (end < 0) end = raw.length();
-        String token = raw.substring(start, end); token.trim();
-        if (token.length()) {
-          IPAddress ip;
-          if (!ip.fromString(token) || !usableResolver(ip)) { web.send(400, "text/plain", "invalid DNS: " + token); return; }
-          if (first) { firstIp = ip; first = false; }
-          if (upstreamCountSaved < MAX_UPSTREAMS) upstreamSavedList[upstreamCountSaved++] = ip;
-          if (!addUpstream(ip)) { web.send(400, "text/plain", "duplicate or too many DNS"); return; }
-          added++;
-        }
-        if (end == (int)raw.length()) break;
-        start = end + 1;
-      }
-      if (!added) { web.send(400, "text/plain", "missing DNS"); return; }
-      upstreamSaved = firstIp; upstreamMode = UP_CUSTOM;
-    } else { web.send(400, "text/plain", "missing DNS"); return; }
-    upstreamSave();
-    upstreamApply();
-    Serial.printf("[dns] upstream count=%u (%s)\n", upstreamCount, upstreamSource);
-    web.send(200, "text/plain", upstreamConfigText());
+    else {
+      IPAddress v;
+      if (!v.fromString(web.arg("ip"))) { web.send(400, "text/plain", "not an IPv4 address"); return; }
+      if (!usableResolver(v)) { web.send(400, "text/plain", "0.0.0.0 / broadcast is not a resolver"); return; }
+      if (v == WiFi.localIP()) { web.send(400, "text/plain", "that is this device; pick another resolver"); return; }
+      upstreamSaved = v; upstreamMode = UP_CUSTOM;
+    }
+    upstreamSave(); upstreamApply();
+    Serial.printf("[dns] upstream -> %s (%s)\n", upstreamDns.toString().c_str(), upstreamSource);
+    web.send(200, "text/plain", upstreamDns.toString());
   });
   web.on("/setstaticip", []() {
     if (!requireAuth()) return;
@@ -1170,9 +976,6 @@ void loop() {
   ArduinoOTA.handle();
   web.handleClient();
   bool busy = handleDns();
-  pollDnsResponses();
-  startDnsProbe();
-  pollDnsProbe();
   if (!blockingOn && resumeAt && (int32_t)(millis() - resumeAt) >= 0) { blockingOn = true; resumeAt = 0; }
   if (updateUrl.length()) {               // periodic remote blocklist auto-update
     uint32_t now = millis();
