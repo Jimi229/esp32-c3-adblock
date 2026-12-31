@@ -134,18 +134,5 @@ jobs:
 
             固件版本：`${{ steps.tag.outputs.name }}`
 
-            ### 远程 OTA 地址
-
-            - ESP32-C3：
-              `https://github.com/${{ github.repository }}/releases/latest/download/firmware-c3.bin`
-            - ESP32 / esp32dev：
-              `https://github.com/${{ github.repository }}/releases/latest/download/firmware-esp32dev.bin`
-
-            ### 说明
-
-            - 已有设备升级：优先使用网页 OTA，或只烧录对应平台的 `firmware-*.bin`。
-            - 首次烧录、救砖和完整分区说明见：[`docs/flashing.md`](https://github.com/${{ github.repository }}/blob/main/docs/flashing.md)。
-            - 本 Release 不含 blocklist 数据；可在面板上传或配置远程自动更新。
-            - 默认凭据来自 `secrets.example.h`，首次登录后请修改。
           files: release-artifacts/**/*.bin
           generate_release_notes: false
