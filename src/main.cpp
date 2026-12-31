@@ -342,6 +342,10 @@ static const char* upstreamSource = "built-in";
 static UpstreamEntry upstreamList[MAX_UPSTREAMS];
 static uint8_t upstreamCount = 0;
 static uint32_t lastDnsProbe = 0;
+static bool dnsProbeActive = false;
+static uint32_t dnsProbeStart = 0;
+static uint32_t dnsProbeSentAt[MAX_UPSTREAMS];
+static bool dnsProbePending[MAX_UPSTREAMS];
 static bool usableResolver(const IPAddress& ip) { return (uint32_t)ip != 0 && (uint32_t)ip != 0xFFFFFFFF; }
 static void clearUpstreamList() { upstreamCount=0; for(uint8_t i=0;i<MAX_UPSTREAMS;i++){upstreamList[i].valid=false;upstreamList[i].lastSuccess=false;upstreamList[i].lastMs=0;upstreamList[i].lastOk=0;upstreamList[i].requested=0;upstreamList[i].answered=0;} }
 static bool addUpstream(const IPAddress& ip) { if(!usableResolver(ip))return false; for(uint8_t i=0;i<upstreamCount;i++)if(upstreamList[i].ip==ip)return false; if(upstreamCount>=MAX_UPSTREAMS)return false; upstreamList[upstreamCount].ip=ip;upstreamList[upstreamCount].valid=true;upstreamList[upstreamCount].lastSuccess=false;upstreamList[upstreamCount].lastMs=0;upstreamList[upstreamCount].lastOk=0;upstreamList[upstreamCount].requested=0;upstreamList[upstreamCount].answered=0;upstreamCount++;return true; }
@@ -353,7 +357,7 @@ static void upstreamApply() {
     upstreamSource="custom";
     if(upstreamCountSaved>0) {
       for(uint8_t i=0;i<upstreamCountSaved;i++) addUpstream(upstreamSavedList[i]);
-    } else {
+    } else if((uint32_t)upstreamSaved!=0) {
       addUpstream(upstreamSaved);
     }
     return;
@@ -386,7 +390,13 @@ static void upstreamLoad() {
   if(upstreamCount==0) upstreamApply();
   else {upstreamDns=upstreamList[0].ip;upstreamSource=upstreamMode==UP_ROUTER?"router":"custom";}
 }
-static void upstreamSave() { if(upstreamMode==UP_BUILTIN){LittleFS.remove("/upstream.cfg");return;} File f=LittleFS.open("/upstream.cfg","w");if(!f)return;if(upstreamMode==UP_ROUTER)f.println("router");else for(uint8_t i=0;i<upstreamCount;i++)f.println(upstreamList[i].ip.toString());f.close(); }
+static void upstreamSave() {
+  if(upstreamMode==UP_BUILTIN){LittleFS.remove("/upstream.cfg");return;}
+  File f=LittleFS.open("/upstream.cfg","w");if(!f)return;
+  if(upstreamMode==UP_ROUTER) f.println("router");
+  else for(uint8_t i=0;i<upstreamCountSaved;i++) f.println(upstreamSavedList[i].ip.toString());
+  f.close();
+}
 static String upstreamConfigText() { if(upstreamMode==UP_ROUTER)return "router";String out;for(uint8_t i=0;i<upstreamCount;i++){if(i)out+="\n";out+=upstreamList[i].ip.toString();}return out; }
 // ---------- DNS ----------
 static size_t parseQuery(const uint8_t* pkt, int len, char* out, uint16_t* qtype, int* qend) {
@@ -505,43 +515,52 @@ static void pollDnsResponses() {
   }
 }
 
-static void probeUpstreams() {
-  if(upstreamCount==0 || millis()-lastDnsProbe<30000) return;
+static void startDnsProbe() {
+  if(upstreamCount==0 || dnsProbeActive || millis()-lastDnsProbe<30000) return;
   lastDnsProbe=millis();
+  dnsProbeActive=true;
+  dnsProbeStart=millis();
   const uint16_t wid=(uint16_t)esp_random();
   uint8_t query[]={0,0,1,0,0,1,0,0,0,0,0,0,7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
   query[0]=wid>>8; query[1]=wid&0xFF;
-  uint32_t sentAt[MAX_UPSTREAMS];
-  bool pending[MAX_UPSTREAMS];
   upstreamCli.flush();
   while(upstreamCli.parsePacket()>0) upstreamCli.flush();
   for(uint8_t i=0;i<upstreamCount;i++) {
-    pending[i]=true; sentAt[i]=millis();
+    dnsProbePending[i]=true;
+    dnsProbeSentAt[i]=millis();
     upstreamList[i].requested++;
     upstreamCli.beginPacket(upstreamList[i].ip,UPSTREAM_PORT);
     upstreamCli.write(query,sizeof(query));
     upstreamCli.endPacket();
   }
-  uint32_t start=millis();
-  while(millis()-start<300) {
-    int sz=upstreamCli.parsePacket();
-    if(sz<=0) { delay(1); continue; }
+}
+
+static void pollDnsProbe() {
+  if(!dnsProbeActive) return;
+  if(millis()-dnsProbeStart>=300) {
+    for(uint8_t i=0;i<upstreamCount;i++) if(dnsProbePending[i]) {
+      dnsProbePending[i]=false;
+      upstreamList[i].lastSuccess=false;
+    }
+    dnsProbeActive=false;
+    return;
+  }
+  while(upstreamCli.parsePacket()>0) {
     IPAddress remote=upstreamCli.remoteIP();
     int n=upstreamCli.read(buf,sizeof(buf));
     upstreamCli.flush();
-    if(n<12 || upstreamCli.remotePort()!=UPSTREAM_PORT || buf[0]!=(wid>>8) || buf[1]!=(wid&0xFF)) continue;
+    if(n<12 || upstreamCli.remotePort()!=UPSTREAM_PORT) continue;
     for(uint8_t i=0;i<upstreamCount;i++) {
-      if(pending[i] && remote==upstreamList[i].ip) {
-        upstreamList[i].lastMs=millis()-sentAt[i];
+      if(dnsProbePending[i] && remote==upstreamList[i].ip) {
+        upstreamList[i].lastMs=millis()-dnsProbeSentAt[i];
         upstreamList[i].lastSuccess=true;
         upstreamList[i].lastOk=millis();
         upstreamList[i].answered++;
-        pending[i]=false;
+        dnsProbePending[i]=false;
         break;
       }
     }
   }
-  for(uint8_t i=0;i<upstreamCount;i++) if(pending[i]) upstreamList[i].lastSuccess=false;
 }
 static bool handleDns() {
   bool did = false;
@@ -563,7 +582,7 @@ static bool handleDns() {
       dnsServer.beginPacket(cip, cport);
       dnsServer.write(buf, rlen);
       dnsServer.endPacket();
-    } else {
+    } else if(!dnsWait.active) {
       rlen = forwardUpstream(qlen, qend, cip, cport);
       totalAllowed++;
       if (c) c->allowed++;
@@ -1152,6 +1171,8 @@ void loop() {
   web.handleClient();
   bool busy = handleDns();
   pollDnsResponses();
+  startDnsProbe();
+  pollDnsProbe();
   if (!blockingOn && resumeAt && (int32_t)(millis() - resumeAt) >= 0) { blockingOn = true; resumeAt = 0; }
   if (updateUrl.length()) {               // periodic remote blocklist auto-update
     uint32_t now = millis();
