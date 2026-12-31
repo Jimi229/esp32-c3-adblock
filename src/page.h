@@ -148,6 +148,15 @@ input[type=file]::file-selector-button:hover{background:#243141;border-color:#43
 
 /* ---------- tables ---------- */
 .table-wrap{overflow-x:auto;margin:2px -4px 0;padding:0 4px}
+.dns-grid{display:grid;grid-template-columns:minmax(150px,1.2fr) repeat(4,minmax(72px,.55fr));gap:0;overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+.dns-grid .cell{padding:9px 10px;border-bottom:1px solid var(--line);font-size:12px;white-space:nowrap}
+.dns-grid .head{background:rgba(255,255,255,.025);color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.5px}
+.dns-grid .num{text-align:right;font-variant-numeric:tabular-nums}
+.dns-grid .ok{color:var(--green)}
+.dns-grid .bad{color:var(--red)}
+.dns-grid .ip{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.dns-grid .last{border-bottom:0}
+#dnsips{min-height:74px;resize:vertical;line-height:1.5}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td.ip{white-space:nowrap}
 thead th{
@@ -284,17 +293,21 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
 
   <section class=sec>
     <h2>Upstream DNS</h2>
-    <p class=desc>Where allowed lookups are forwarded.</p>
+    <p class=desc>并行查询，返回最快的有效响应；统计每个服务器的请求、成功和实际采用次数。</p>
     <div class=form-row>
-      <div class=field><label>Server</label><input id=dnsip placeholder="9.9.9.9" autocomplete=off></div>
-      <button class="btn primary" onclick=saveDns()>Save</button>
+      <div class=field style="flex:1 1 300px"><label>DNS servers（每行一个，最多 4 个）</label><textarea id=dnsips rows=3 placeholder="223.5.5.5&#10;119.29.29.29"></textarea></div>
+      <div class=actions style="margin:0">
+        <button class="btn primary" onclick=saveDns()>Save</button>
+        <button class=btn onclick="dnsMode('router')">Router</button>
+        <button class=btn onclick="dnsMode('reset')">Default</button>
+      </div>
     </div>
-    <div class=actions>
-      <button class=btn onclick="presetDns('94.140.14.14')">AdGuard</button>
-      <button class=btn onclick="dnsMode('router')">Router DNS</button>
-      <button class=btn onclick="dnsMode('reset')">Default</button>
-      <span class=stat id=dnsmsg></span>
+    <div class=table-wrap>
+      <div class=dns-grid id=dnstable>
+        <div class="cell head">Server</div><div class="cell head num">Latency</div><div class="cell head num">Requests</div><div class="cell head num">Success</div><div class="cell head num">Used</div>
+      </div>
     </div>
+    <div class=actions><span class=stat id=dnsmsg></span></div>
   </section>
 
   <section class=sec>
@@ -414,8 +427,10 @@ async function load(){
     q('fwver').value=s.fwver||'';
     updateFwPreview();
   }
-  if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
+  if(document.activeElement!==q('dnsips')) q('dnsips').value=s.dnsText||s.dns||'';
   if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
+  const rows=(s.dnsList||[]).map((d,i)=>`<div class="cell ip">${esc(d.ip)}</div><div class="cell num ${d.ok?'ok':'bad'}">${d.ok?d.ms+' ms':'—'}</div><div class="cell num">${fmt(d.req)}</div><div class="cell num">${fmt(d.ans)} · ${d.rate}%</div><div class="cell num">${fmt(d.used)}</div>`).join('');
+  q('dnstable').innerHTML='<div class="cell head">Server</div><div class="cell head num">Latency</div><div class="cell head num">Requests</div><div class="cell head num">Success</div><div class="cell head num">Used</div>'+(rows||'<div class="cell empty" style="grid-column:1/-1">No DNS server</div>');
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
   if(document.activeElement!==q('staticmask')) q('staticmask').value=s.staticMask||'';
   if(document.activeElement!==q('staticgw'))   q('staticgw').value=s.staticGw||'';
@@ -558,14 +573,14 @@ q('upf').onsubmit=async e=>{
 
 /* ---------- network ---------- */
 function saveDns(){
-  const v=q('dnsip').value.trim();
+  const v=q('dnsips').value.trim();
   if(!v) return;
-  req('/setdns?ip='+encodeURIComponent(v))
+  stat(q('dnsmsg'),'saving…','busy');
+  req('/setdns?ips='+encodeURIComponent(v))
     .then(()=>{stat(q('dnsmsg'),'saved','ok');load();})
     .catch(e=>stat(q('dnsmsg'),'✗ '+e.message,'err'));
 }
 
-function presetDns(ip){ q('dnsip').value=ip; saveDns(); }
 function dnsMode(m){ req('/setdns?'+m+'=1').then(load).catch(e=>alert('✗ '+e.message)); }
 
 function saveStaticIP(){
