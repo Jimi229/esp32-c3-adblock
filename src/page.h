@@ -31,7 +31,6 @@ body{
   -webkit-font-smoothing:antialiased;
 }
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.sub{color:var(--dim);font-size:11px;font-weight:400}
 
 /* ---------- header ---------- */
 header{
@@ -166,7 +165,6 @@ td.act{text-align:right;width:1%;white-space:nowrap}
   background:rgba(248,81,73,.14);color:#ff9490;
   font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
 }
-.tag.bad{background:rgba(248,81,73,.14);color:#ff9490}
 .empty{color:var(--dim-2);font-size:12.5px;font-style:italic;padding:10px}
 
 /* ---------- misc ---------- */
@@ -185,21 +183,6 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
   header{padding:11px 14px}
   .wrap{padding:14px}
   .sec{padding:14px}
-}
-@media (max-width:640px){
-  .wrap{padding:12px 10px 32px}
-  .sec{padding:13px 11px 15px}
-  .table-wrap{overflow-x:hidden}
-  table{table-layout:fixed;width:100%}
-  th,td{padding:8px 5px;white-space:normal;word-break:break-word}
-  #dnsrows td:first-child{width:47%}
-  #dnsrows td:nth-child(2){width:23%}
-  #dnsrows td:nth-child(3){width:30%}
-  #dnsrows .sub{display:block;margin-top:1px}
-  .form-row{flex-direction:column;align-items:stretch}
-  .form-row .btn{width:100%}
-  .actions{gap:7px}
-  .actions .btn{flex:1 1 auto}
 }
 </style></head><body>
 
@@ -301,22 +284,16 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
 
   <section class=sec>
     <h2>Upstream DNS</h2>
-    <p class=desc>Parallel query; first valid response is used. One IP per line, up to 4.</p>
+    <p class=desc>Where allowed lookups are forwarded.</p>
     <div class=form-row>
-      <div class=field style="flex:1 1 320px"><label>Servers</label><textarea id=dnsip rows=3 style="width:100%;resize:vertical" placeholder="223.5.5.5&#10;119.29.29.29&#10;9.9.9.9"></textarea></div>
+      <div class=field><label>Server</label><input id=dnsip placeholder="9.9.9.9" autocomplete=off></div>
       <button class="btn primary" onclick=saveDns()>Save</button>
     </div>
     <div class=actions>
-      <button class=btn onclick="presetDns('223.5.5.5\n119.29.29.29')">AliDNS + DNSPod</button>
-      <button class=btn onclick="presetDns('94.140.14.14\n94.140.15.15')">AdGuard</button>
+      <button class=btn onclick="presetDns('94.140.14.14')">AdGuard</button>
       <button class=btn onclick="dnsMode('router')">Router DNS</button>
+      <button class=btn onclick="dnsMode('reset')">Default</button>
       <span class=stat id=dnsmsg></span>
-    </div>
-    <div class=table-wrap>
-      <table>
-        <thead><tr><th>DNS</th><th>Latency</th><th>Response</th></tr></thead>
-        <tbody id=dnsrows><tr><td colspan=3 class=empty>No data</td></tr></tbody>
-      </table>
     </div>
   </section>
 
@@ -437,9 +414,8 @@ async function load(){
     q('fwver').value=s.fwver||'';
     updateFwPreview();
   }
-  if(document.activeElement!==q('dnsip') && !q('dnsip').dataset.dirty) q('dnsip').value=s.dnsText||s.dns||'';
+  if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
   if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
-  renderDnsList(s.dnsList||[]);
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
   if(document.activeElement!==q('staticmask')) q('staticmask').value=s.staticMask||'';
   if(document.activeElement!==q('staticgw'))   q('staticgw').value=s.staticGw||'';
@@ -581,33 +557,15 @@ q('upf').onsubmit=async e=>{
 };
 
 /* ---------- network ---------- */
-function renderDnsList(list){
-  const rows=q('dnsrows');
-  if(!list.length){ rows.innerHTML='<tr><td colspan=3 class=empty>No data</td></tr>'; return; }
-  rows.innerHTML=list.map(x=>{
-    const latency=x.ok?x.ms+' ms':'timeout';
-    const req=Number(x.req||0);
-    const ans=Number(x.ans||0);
-    const rate=req?Math.round(ans*100/req):0;
-    return `<tr>
-      <td class=domain>${esc(x.ip)}</td>
-      <td class=num>${latency}</td>
-      <td class=num>${rate}%<span class=sub> ${fmt(ans)}/${fmt(req)}</span></td>
-    </tr>`;
-  }).join('');
-}
-
 function saveDns(){
   const v=q('dnsip').value.trim();
-  q('dnsip').dataset.dirty='0';
   if(!v) return;
-  req('/setdns?ips='+encodeURIComponent(v))
+  req('/setdns?ip='+encodeURIComponent(v))
     .then(()=>{stat(q('dnsmsg'),'saved','ok');load();})
     .catch(e=>stat(q('dnsmsg'),'✗ '+e.message,'err'));
 }
 
-q('dnsip').addEventListener('input',()=>{q('dnsip').dataset.dirty='1';});
-function presetDns(ip){ q('dnsip').value=ip; q('dnsip').dataset.dirty='0'; saveDns(); }
+function presetDns(ip){ q('dnsip').value=ip; saveDns(); }
 function dnsMode(m){ req('/setdns?'+m+'=1').then(load).catch(e=>alert('✗ '+e.message)); }
 
 function saveStaticIP(){
