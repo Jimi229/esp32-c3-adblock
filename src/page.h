@@ -166,7 +166,6 @@ td.act{text-align:right;width:1%;white-space:nowrap}
   background:rgba(248,81,73,.14);color:#ff9490;
   font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
 }
-.tag.bad{background:rgba(248,81,73,.14);color:#ff9490}
 .empty{color:var(--dim-2);font-size:12.5px;font-style:italic;padding:10px}
 
 /* ---------- misc ---------- */
@@ -185,21 +184,6 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
   header{padding:11px 14px}
   .wrap{padding:14px}
   .sec{padding:14px}
-}
-@media (max-width:640px){
-  .wrap{padding:12px 10px 32px}
-  .sec{padding:13px 11px 15px}
-  .table-wrap{overflow-x:hidden}
-  table{table-layout:fixed;width:100%}
-  th,td{padding:8px 5px;white-space:normal;word-break:break-word}
-  #dnsrows td:first-child{width:47%}
-  #dnsrows td:nth-child(2){width:23%}
-  #dnsrows td:nth-child(3){width:30%}
-  #dnsrows .sub{display:block;margin-top:1px}
-  .form-row{flex-direction:column;align-items:stretch}
-  .form-row .btn{width:100%}
-  .actions{gap:7px}
-  .actions .btn{flex:1 1 auto}
 }
 </style></head><body>
 
@@ -315,8 +299,8 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
     </div>
     <div class=table-wrap>
       <table>
-        <thead><tr><th>DNS</th><th>Latency</th><th>Response</th></tr></thead>
-        <tbody id=dnsrows><tr><td colspan=3 class=empty>No data</td></tr></tbody>
+        <thead><tr><th>DNS</th><th>Latency</th><th>Requests</th><th>Response</th><th>Status</th></tr></thead>
+        <tbody id=dnsrows><tr><td colspan=5 class=empty>No data</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -584,19 +568,21 @@ q('upf').onsubmit=async e=>{
 /* ---------- network ---------- */
 function renderDnsList(list){
   const rows=q('dnsrows');
-  if(!list.length){ rows.innerHTML='<tr><td colspan=3 class=empty>No data</td></tr>'; return; }
+  if(!list.length){ rows.innerHTML='<tr><td colspan=5 class=empty>No data</td></tr>'; return; }
   const ok=list.filter(x=>x.ok).sort((a,b)=>a.ms-b.ms);
   const fastest=ok.length?ok[0].ip:'';
   rows.innerHTML=list.map(x=>{
     const latency=x.ok?x.ms+' ms':'timeout';
+    const status=x.ok?(x.ip===fastest?'fastest':'ok'):'failed';
     const req=Number(x.req||0);
     const ans=Number(x.ans||0);
     const rate=req?Math.round(ans*100/req):0;
-    const tag=x.ok?(x.ip===fastest?'fastest':''):'failed';
     return `<tr>
-      <td class=domain>${esc(x.ip)}${tag?` <span class="tag ${x.ok?'':'bad'}">${tag}</span>`:''}</td>
+      <td class=domain>${esc(x.ip)}</td>
       <td class=num>${latency}</td>
-      <td class=num>${rate}%<span class=sub> ${fmt(ans)}/${fmt(req)}</span></td>
+      <td class=num>${fmt(req)}</td>
+      <td class=num>${rate}%<span class=sub> (${fmt(ans)}/${fmt(req)})</span></td>
+      <td>${status}</td>
     </tr>`;
   }).join('');
 }
