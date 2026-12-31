@@ -408,8 +408,8 @@ async function load(){
 
   if(document.activeElement!==q('uurl'))  q('uurl').value=s.upurl||'';
   if(document.activeElement!==q('uiv'))   q('uiv').value=s.upiv||24;
-  const fwEditing = document.activeElement===q('fwurl') || document.activeElement===q('fwver');
-  if(!fwEditing){
+  const fwDirty = q('fwurl').dataset.dirty==='1' || q('fwver').dataset.dirty==='1';
+  if(!fwDirty){
     q('fwurl').value=s.fwurl||'';
     q('fwver').value=s.fwver||'';
     updateFwPreview();
@@ -494,7 +494,12 @@ function saveFwUrl(){
   const u=encodeURIComponent(q('fwurl').value.trim());
   const v=encodeURIComponent(q('fwver').value.trim());
   req('/setfwurl?u='+u+'&v='+v)
-    .then(()=>{stat(q('fwstat'),'saved','ok');load();})
+    .then(()=>{
+      q('fwurl').dataset.dirty='0';
+      q('fwver').dataset.dirty='0';
+      stat(q('fwstat'),'saved','ok');
+      load();
+    })
     .catch(e=>stat(q('fwstat'),'✗ '+e.message,'err'));
 }
 
@@ -502,6 +507,8 @@ function fetchFwNow(){
   const url=fwResolvedUrl();
   if(!url){ stat(q('fwstat'),'set URL first','err'); return; }
   q('fwurl').value=fwDisplayUrl();
+  q('fwurl').dataset.dirty='0';
+  q('fwver').dataset.dirty='0';
   stat(q('fwstat'),'fetching…','busy');
   const v=encodeURIComponent(q('fwver').value.trim());
   req('/fetchfw?u='+encodeURIComponent(url)+'&v='+v)
@@ -509,8 +516,14 @@ function fetchFwNow(){
     .catch(e=>stat(q('fwstat'),'✗ '+e.message,'err'));
 }
 
-q('fwver').addEventListener('input',updateFwPreview);
-q('fwurl').addEventListener('input',updateFwPreview);
+q('fwver').addEventListener('input',()=>{
+  q('fwver').dataset.dirty='1';
+  updateFwPreview();
+});
+q('fwurl').addEventListener('input',()=>{
+  q('fwurl').dataset.dirty='1';
+  updateFwPreview();
+});
 
 q('fwf').onsubmit=async e=>{
   e.preventDefault();
