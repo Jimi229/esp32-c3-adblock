@@ -132,7 +132,5 @@ jobs:
           body: |
             ## ESP32 AdBlock ${{ steps.tag.outputs.name }}
 
-            固件版本：`${{ steps.tag.outputs.name }}`
-
           files: release-artifacts/**/*.bin
           generate_release_notes: false
