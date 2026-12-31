@@ -336,6 +336,8 @@ struct UpstreamEntry {
 };
 static UpstreamMode upstreamMode = UP_BUILTIN;
 static IPAddress upstreamSaved;
+static IPAddress upstreamSavedList[MAX_UPSTREAMS];
+static uint8_t upstreamCountSaved = 0;
 static const char* upstreamSource = "built-in";
 static UpstreamEntry upstreamList[MAX_UPSTREAMS];
 static uint8_t upstreamCount = 0;
@@ -343,8 +345,47 @@ static uint32_t lastDnsProbe = 0;
 static bool usableResolver(const IPAddress& ip) { return (uint32_t)ip != 0 && (uint32_t)ip != 0xFFFFFFFF; }
 static void clearUpstreamList() { upstreamCount=0; for(uint8_t i=0;i<MAX_UPSTREAMS;i++){upstreamList[i].valid=false;upstreamList[i].lastSuccess=false;upstreamList[i].lastMs=0;upstreamList[i].lastOk=0;upstreamList[i].requested=0;upstreamList[i].answered=0;} }
 static bool addUpstream(const IPAddress& ip) { if(!usableResolver(ip))return false; for(uint8_t i=0;i<upstreamCount;i++)if(upstreamList[i].ip==ip)return false; if(upstreamCount>=MAX_UPSTREAMS)return false; upstreamList[upstreamCount].ip=ip;upstreamList[upstreamCount].valid=true;upstreamList[upstreamCount].lastSuccess=false;upstreamList[upstreamCount].lastMs=0;upstreamList[upstreamCount].lastOk=0;upstreamList[upstreamCount].requested=0;upstreamList[upstreamCount].answered=0;upstreamCount++;return true; }
-static void upstreamApply() { const IPAddress self=WiFi.localIP(); clearUpstreamList(); if(upstreamMode==UP_CUSTOM){upstreamDns=upstreamSaved;upstreamSource="custom";addUpstream(upstreamSaved);return;} if(upstreamMode==UP_ROUTER){const IPAddress dhcp=WiFi.dnsIP(),gw=WiFi.gatewayIP();if((uint32_t)dhcp!=0&&dhcp!=self){upstreamDns=dhcp;upstreamSource="router (dhcp)";addUpstream(dhcp);return;}if((uint32_t)gw!=0&&gw!=self){upstreamDns=gw;upstreamSource="router (gateway)";addUpstream(gw);return;}} upstreamDns=UPSTREAM;upstreamSource="built-in";addUpstream(UPSTREAM); }
-static void upstreamLoad() { upstreamMode=UP_BUILTIN; File f=LittleFS.open("/upstream.cfg","r"); if(!f){upstreamApply();return;} bool hasIp=false; while(f.available()){String line=f.readStringUntil('\n');line.trim();if(!line.length()||line.startsWith("#"))continue;if(line=="router"){upstreamMode=UP_ROUTER;continue;}IPAddress ip;if(ip.fromString(line)&&usableResolver(ip)){if(!hasIp){upstreamSaved=ip;upstreamMode=UP_CUSTOM;hasIp=true;}addUpstream(ip);}} f.close(); if(upstreamCount==0)upstreamApply();else{upstreamDns=upstreamList[0].ip;upstreamSource=upstreamMode==UP_ROUTER?"router":"custom";} }
+static void upstreamApply() {
+  const IPAddress self=WiFi.localIP();
+  clearUpstreamList();
+  if(upstreamMode==UP_CUSTOM){
+    upstreamDns=upstreamSaved;
+    upstreamSource="custom";
+    if(upstreamCountSaved>0) {
+      for(uint8_t i=0;i<upstreamCountSaved;i++) addUpstream(upstreamSavedList[i]);
+    } else {
+      addUpstream(upstreamSaved);
+    }
+    return;
+  }
+  if(upstreamMode==UP_ROUTER){
+    const IPAddress dhcp=WiFi.dnsIP(),gw=WiFi.gatewayIP();
+    if((uint32_t)dhcp!=0&&dhcp!=self){upstreamDns=dhcp;upstreamSource="router (dhcp)";addUpstream(dhcp);return;}
+    if((uint32_t)gw!=0&&gw!=self){upstreamDns=gw;upstreamSource="router (gateway)";addUpstream(gw);return;}
+  }
+  upstreamDns=UPSTREAM;upstreamSource="built-in";addUpstream(UPSTREAM);
+}
+static void upstreamLoad() {
+  upstreamMode=UP_BUILTIN;
+  upstreamCountSaved=0;
+  File f=LittleFS.open("/upstream.cfg","r");
+  if(!f){upstreamApply();return;}
+  bool hasIp=false;
+  while(f.available()){
+    String line=f.readStringUntil('\n');line.trim();
+    if(!line.length()||line.startsWith("#"))continue;
+    if(line=="router"){upstreamMode=UP_ROUTER;continue;}
+    IPAddress ip;
+    if(ip.fromString(line)&&usableResolver(ip)){
+      if(!hasIp){upstreamSaved=ip;upstreamMode=UP_CUSTOM;hasIp=true;}
+      if(upstreamCountSaved<MAX_UPSTREAMS) upstreamSavedList[upstreamCountSaved++]=ip;
+      addUpstream(ip);
+    }
+  }
+  f.close();
+  if(upstreamCount==0) upstreamApply();
+  else {upstreamDns=upstreamList[0].ip;upstreamSource=upstreamMode==UP_ROUTER?"router":"custom";}
+}
 static void upstreamSave() { if(upstreamMode==UP_BUILTIN){LittleFS.remove("/upstream.cfg");return;} File f=LittleFS.open("/upstream.cfg","w");if(!f)return;if(upstreamMode==UP_ROUTER)f.println("router");else for(uint8_t i=0;i<upstreamCount;i++)f.println(upstreamList[i].ip.toString());f.close(); }
 static String upstreamConfigText() { if(upstreamMode==UP_ROUTER)return "router";String out;for(uint8_t i=0;i<upstreamCount;i++){if(i)out+="\n";out+=upstreamList[i].ip.toString();}return out; }
 // ---------- DNS ----------
@@ -904,6 +945,8 @@ void setup() {
       String raw = web.hasArg("ips") ? web.arg("ips") : web.arg("ip");
       raw.replace(",", "\n"); raw.replace(";", "\n");
       clearUpstreamList();
+      upstreamCountSaved=0;
+      upstreamSaved=IPAddress();
       bool first = true; IPAddress firstIp; int added = 0; int start = 0;
       while (start <= (int)raw.length()) {
         int end = raw.indexOf('\n', start); if (end < 0) end = raw.length();
@@ -912,6 +955,7 @@ void setup() {
           IPAddress ip;
           if (!ip.fromString(token) || !usableResolver(ip)) { web.send(400, "text/plain", "invalid DNS: " + token); return; }
           if (first) { firstIp = ip; first = false; }
+          if (upstreamCountSaved < MAX_UPSTREAMS) upstreamSavedList[upstreamCountSaved++] = ip;
           if (!addUpstream(ip)) { web.send(400, "text/plain", "duplicate or too many DNS"); return; }
           added++;
         }
@@ -921,7 +965,8 @@ void setup() {
       if (!added) { web.send(400, "text/plain", "missing DNS"); return; }
       upstreamSaved = firstIp; upstreamMode = UP_CUSTOM;
     } else { web.send(400, "text/plain", "missing DNS"); return; }
-    upstreamSave(); upstreamApply();
+    upstreamSave();
+    upstreamApply();
     Serial.printf("[dns] upstream count=%u (%s)\n", upstreamCount, upstreamSource);
     web.send(200, "text/plain", upstreamConfigText());
   });
