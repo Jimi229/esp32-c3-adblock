@@ -448,7 +448,7 @@ static void upstreamSave() {
   File f = LittleFS.open("/upstream.cfg", "w");
   if (!f) return;
   if (upstreamMode == UP_ROUTER) f.println("router");
-  else for (uint8_t i = 0; i < upstreamCountSaved; i++) f.println(upstreamSavedList[i].ip.toString());
+  else for (uint8_t i = 0; i < upstreamCountSaved; i++) f.println(upstreamSavedList[i].toString());
   f.close();
 }
 static String upstreamConfigText() {
@@ -500,17 +500,6 @@ struct DnsWait {
 static DnsWait dnsWait;
 static uint16_t dnsNextId = 1;
 
-static void dnsFinishTimeout() {
-  if (!dnsWait.active) return;
-  for (uint8_t i = 0; i < upstreamCount; i++) {
-    if (dnsWait.pending[i]) {
-      dnsWait.pending[i] = false;
-      upstreamList[i].lastSuccess = false;
-    }
-  }
-  dnsWait.active = false;
-}
-
 static int forwardUpstream(int qlen, int qend, IPAddress cip, uint16_t cport) {
   if (upstreamCount == 0 || dnsWait.active || qlen < 13 || qlen > (int)sizeof(dnsWait.q)) return 0;
   upstreamCli.flush();
@@ -540,6 +529,17 @@ static int forwardUpstream(int qlen, int qend, IPAddress cip, uint16_t cport) {
     upstreamCli.endPacket();
   }
   return 0;
+}
+
+static void dnsTimeoutPending() {
+  if (!dnsWait.active) return;
+  for (uint8_t i = 0; i < upstreamCount; i++) {
+    if (dnsWait.pending[i]) {
+      dnsWait.pending[i] = false;
+      upstreamList[i].lastSuccess = false;
+    }
+  }
+  dnsWait.active = false;
 }
 
 static void pollDnsResponses() {
@@ -597,16 +597,6 @@ static void dnsRetryPending() {
   }
 }
 
-static void dnsTimeoutPending() {
-  if (!dnsWait.active) return;
-  for (uint8_t i = 0; i < upstreamCount; i++) {
-    if (dnsWait.pending[i]) {
-      dnsWait.pending[i] = false;
-      upstreamList[i].lastSuccess = false;
-    }
-  }
-  dnsWait.active = false;
-}
 
 static void startDnsProbe() {
   if (upstreamCount == 0 || dnsProbeActive || dnsWait.active || millis() - lastDnsProbe < 30000) return;
