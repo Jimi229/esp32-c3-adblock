@@ -413,24 +413,135 @@ static int buildBlocked(int qend, uint16_t qtype) {
   const uint8_t ans[] = {0xC0,0x0C, 0,1, 0,1, 0,0,1,0x2C, 0,4, 0,0,0,0};
   memcpy(buf + qend, ans, sizeof(ans)); return qend + sizeof(ans);
 }
-static int forwardUpstream(int qlen, int qend) {
-  if(upstreamCount==0)return 0;
-  upstreamCli.flush();while(upstreamCli.parsePacket()>0)upstreamCli.flush();
-  const uint8_t cid0=buf[0],cid1=buf[1];const uint16_t wid=(uint16_t)esp_random();
-  uint8_t q[260];int ql=qend-12;const bool haveQ=ql>0&&ql<=(int)sizeof(q)&&qend<=qlen;if(haveQ)memcpy(q,buf+12,ql);
-  uint32_t sentAt[MAX_UPSTREAMS];bool pending[MAX_UPSTREAMS];
-  for(uint8_t i=0;i<upstreamCount;i++){pending[i]=true;sentAt[i]=millis();upstreamList[i].requested++;buf[0]=wid>>8;buf[1]=wid&0xFF;upstreamCli.beginPacket(upstreamList[i].ip,UPSTREAM_PORT);upstreamCli.write(buf,qlen);upstreamCli.endPacket();}
-  buf[0]=cid0;buf[1]=cid1;const uint32_t start=millis();
-  while(millis()-start<1000){int sz=upstreamCli.parsePacket();if(sz<=0){delay(1);continue;}IPAddress remote=upstreamCli.remoteIP();uint16_t rp=upstreamCli.remotePort();int n=upstreamCli.read(buf,sizeof(buf));upstreamCli.flush();if(n<12||sz>(int)sizeof(buf)||rp!=UPSTREAM_PORT)continue;if(buf[0]!=(wid>>8)||buf[1]!=(wid&0xFF))continue;if(haveQ&&(n<12+ql||memcmp(buf+12,q,ql)!=0))continue;int idx=-1;for(uint8_t i=0;i<upstreamCount;i++)if(pending[i]&&remote==upstreamList[i].ip){idx=i;break;}if(idx<0)continue;uint32_t el=millis()-sentAt[idx];upstreamList[idx].lastMs=el;upstreamList[idx].lastSuccess=true;upstreamList[idx].lastOk=millis();upstreamList[idx].answered++;pending[idx]=false;buf[0]=cid0;buf[1]=cid1;return n;}
-  for(uint8_t i=0;i<upstreamCount;i++)if(pending[i])upstreamList[i].lastSuccess=false;return 0;
+struct DnsWait {
+  uint16_t id=0;
+  uint32_t start=0;
+  uint8_t qlen=0;
+  uint8_t q[260]={};
+  bool active=false;
+  IPAddress clientIp;
+  uint16_t clientPort=0;
+  uint8_t pending[MAX_UPSTREAMS]={};
+  uint32_t sentAt[MAX_UPSTREAMS]={};
+};
+static DnsWait dnsWait;
+static uint16_t dnsNextId=1;
+
+static void dnsFinishTimeout() {
+  if(!dnsWait.active) return;
+  for(uint8_t i=0;i<upstreamCount;i++) {
+    if(dnsWait.pending[i]) {
+      dnsWait.pending[i]=false;
+      upstreamList[i].lastSuccess=false;
+    }
+  }
+  dnsWait.active=false;
 }
+
+static int forwardUpstream(int qlen, int qend, IPAddress cip, uint16_t cport) {
+  if(upstreamCount==0 || dnsWait.active || qlen<13 || qlen>(int)sizeof(dnsWait.q)) return 0;
+  upstreamCli.flush();
+  while(upstreamCli.parsePacket()>0) upstreamCli.flush();
+
+  const uint8_t cid0=buf[0], cid1=buf[1];
+  const uint16_t wid=dnsNextId++;
+  const int ql=qend-12;
+  dnsWait={};
+  dnsWait.id=wid;
+  dnsWait.start=millis();
+  dnsWait.qlen=(uint8_t)ql;
+  dnsWait.active=true;
+  dnsWait.clientIp=cip;
+  dnsWait.clientPort=cport;
+  if(ql>0 && ql<=(int)sizeof(dnsWait.q)) memcpy(dnsWait.q,buf+12,ql);
+
+  for(uint8_t i=0;i<upstreamCount;i++) {
+    dnsWait.pending[i]=true;
+    dnsWait.sentAt[i]=millis();
+    upstreamList[i].requested++;
+    buf[0]=wid>>8; buf[1]=wid&0xFF;
+    upstreamCli.beginPacket(upstreamList[i].ip,UPSTREAM_PORT);
+    upstreamCli.write(buf,qlen);
+    upstreamCli.endPacket();
+  }
+  buf[0]=cid0; buf[1]=cid1;
+  return 0;
+}
+
+static void pollDnsResponses() {
+  if(!dnsWait.active) return;
+  if(millis()-dnsWait.start>=1000) { dnsFinishTimeout(); return; }
+
+  while(upstreamCli.parsePacket()>0) {
+    IPAddress remote=upstreamCli.remoteIP();
+    uint16_t rp=upstreamCli.remotePort();
+    int n=upstreamCli.read(buf,sizeof(buf));
+    upstreamCli.flush();
+    if(n<12 || rp!=UPSTREAM_PORT) continue;
+    if(buf[0]!=(dnsWait.id>>8) || buf[1]!=(dnsWait.id&0xFF)) continue;
+    if(dnsWait.qlen>0 && (n<12+dnsWait.qlen || memcmp(buf+12,dnsWait.q,dnsWait.qlen)!=0)) continue;
+
+    int idx=-1;
+    for(uint8_t i=0;i<upstreamCount;i++) {
+      if(dnsWait.pending[i] && remote==upstreamList[i].ip) { idx=i; break; }
+    }
+    if(idx<0) continue;
+
+    uint32_t el=millis()-dnsWait.sentAt[idx];
+    upstreamList[idx].lastMs=el;
+    upstreamList[idx].lastSuccess=true;
+    upstreamList[idx].lastOk=millis();
+    upstreamList[idx].answered++;
+    dnsWait.pending[idx]=false;
+
+    // The first valid answer is returned immediately; late answers are ignored.
+    uint8_t cid0=buf[0], cid1=buf[1];
+    buf[0]=cid0; buf[1]=cid1;
+    dnsServer.beginPacket(dnsWait.clientIp,dnsWait.clientPort);
+    dnsServer.write(buf,n);
+    dnsServer.endPacket();
+    dnsWait.active=false;
+    break;
+  }
+}
+
 static void probeUpstreams() {
-  if(upstreamCount==0||millis()-lastDnsProbe<30000)return;lastDnsProbe=millis();
-  const uint16_t wid=(uint16_t)esp_random();uint8_t query[]={0,0,1,0,0,1,0,0,0,0,0,0,7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};query[0]=wid>>8;query[1]=wid&0xFF;
-  uint32_t sentAt[MAX_UPSTREAMS];bool pending[MAX_UPSTREAMS];upstreamCli.flush();while(upstreamCli.parsePacket()>0)upstreamCli.flush();
-  for(uint8_t i=0;i<upstreamCount;i++){pending[i]=true;sentAt[i]=millis();upstreamList[i].requested++;upstreamCli.beginPacket(upstreamList[i].ip,UPSTREAM_PORT);upstreamCli.write(query,sizeof(query));upstreamCli.endPacket();}
-  uint32_t start=millis();while(millis()-start<1000){int sz=upstreamCli.parsePacket();if(sz<=0){delay(1);continue;}IPAddress remote=upstreamCli.remoteIP();int n=upstreamCli.read(buf,sizeof(buf));upstreamCli.flush();if(n<12||upstreamCli.remotePort()!=UPSTREAM_PORT||buf[0]!=(wid>>8)||buf[1]!=(wid&0xFF))continue;for(uint8_t i=0;i<upstreamCount;i++)if(pending[i]&&remote==upstreamList[i].ip){upstreamList[i].lastMs=millis()-sentAt[i];upstreamList[i].lastSuccess=true;upstreamList[i].lastOk=millis();upstreamList[i].answered++;pending[i]=false;break;}}
-  for(uint8_t i=0;i<upstreamCount;i++)if(pending[i])upstreamList[i].lastSuccess=false;
+  if(upstreamCount==0 || millis()-lastDnsProbe<30000) return;
+  lastDnsProbe=millis();
+  const uint16_t wid=(uint16_t)esp_random();
+  uint8_t query[]={0,0,1,0,0,1,0,0,0,0,0,0,7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
+  query[0]=wid>>8; query[1]=wid&0xFF;
+  uint32_t sentAt[MAX_UPSTREAMS];
+  bool pending[MAX_UPSTREAMS];
+  upstreamCli.flush();
+  while(upstreamCli.parsePacket()>0) upstreamCli.flush();
+  for(uint8_t i=0;i<upstreamCount;i++) {
+    pending[i]=true; sentAt[i]=millis();
+    upstreamList[i].requested++;
+    upstreamCli.beginPacket(upstreamList[i].ip,UPSTREAM_PORT);
+    upstreamCli.write(query,sizeof(query));
+    upstreamCli.endPacket();
+  }
+  uint32_t start=millis();
+  while(millis()-start<300) {
+    int sz=upstreamCli.parsePacket();
+    if(sz<=0) { delay(1); continue; }
+    IPAddress remote=upstreamCli.remoteIP();
+    int n=upstreamCli.read(buf,sizeof(buf));
+    upstreamCli.flush();
+    if(n<12 || upstreamCli.remotePort()!=UPSTREAM_PORT || buf[0]!=(wid>>8) || buf[1]!=(wid&0xFF)) continue;
+    for(uint8_t i=0;i<upstreamCount;i++) {
+      if(pending[i] && remote==upstreamList[i].ip) {
+        upstreamList[i].lastMs=millis()-sentAt[i];
+        upstreamList[i].lastSuccess=true;
+        upstreamList[i].lastOk=millis();
+        upstreamList[i].answered++;
+        pending[i]=false;
+        break;
+      }
+    }
+  }
+  for(uint8_t i=0;i<upstreamCount;i++) if(pending[i]) upstreamList[i].lastSuccess=false;
 }
 static bool handleDns() {
   bool did = false;
@@ -445,9 +556,18 @@ static bool handleDns() {
     bool ban = c && c->banned;
     bool blocked = ban || (blockingOn && dl && numHashes && isBlocked(domain));
     int rlen;
-    if (blocked) { rlen = buildBlocked(qend, qtype); totalBlocked++; if (c) c->blocked++; }
-    else         { rlen = forwardUpstream(qlen, qend);     totalAllowed++; if (c) c->allowed++; }
-    if (rlen > 0) { dnsServer.beginPacket(cip, cport); dnsServer.write(buf, rlen); dnsServer.endPacket(); }
+    if (blocked) {
+      rlen = buildBlocked(qend, qtype);
+      totalBlocked++;
+      if (c) c->blocked++;
+      dnsServer.beginPacket(cip, cport);
+      dnsServer.write(buf, rlen);
+      dnsServer.endPacket();
+    } else {
+      rlen = forwardUpstream(qlen, qend, cip, cport);
+      totalAllowed++;
+      if (c) c->allowed++;
+    }
   }
   return did;
 }
@@ -1031,6 +1151,7 @@ void loop() {
   ArduinoOTA.handle();
   web.handleClient();
   bool busy = handleDns();
+  pollDnsResponses();
   if (!blockingOn && resumeAt && (int32_t)(millis() - resumeAt) >= 0) { blockingOn = true; resumeAt = 0; }
   if (updateUrl.length()) {               // periodic remote blocklist auto-update
     uint32_t now = millis();
