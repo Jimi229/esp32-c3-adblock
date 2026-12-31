@@ -129,8 +129,6 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           name: ESP32 AdBlock ${{ steps.tag.outputs.name }}
-          body: |
-            ## ESP32 AdBlock ${{ steps.tag.outputs.name }}
-
+          body:
           files: release-artifacts/**/*.bin
           generate_release_notes: false
