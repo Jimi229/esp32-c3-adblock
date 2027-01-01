@@ -229,7 +229,7 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
   <section class=sec>
     <h2>Firmware</h2>
     <p class=desc>Upload a local build, or pull one from a URL.</p>
-    <div class=fwmeta id=fwinfo>Loading version…</div>
+    <div class=fwmeta id=fwinfo style="display:none"></div>
     <div class=form-row>
       <div class=field><label>Local image</label><input type=file id=fwb accept=.bin></div>
       <button class="btn primary" onclick="document.getElementById('fwf').requestSubmit()">Flash</button>
@@ -290,9 +290,7 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
       <button class="btn primary" onclick=saveDns()>Save</button>
     </div>
     <div class=actions>
-      <button class=btn onclick="presetDns('94.140.14.14')">AdGuard</button>
-      <button class=btn onclick="dnsMode('router')">Router DNS</button>
-      <button class=btn onclick="dnsMode('reset')">Default</button>
+      <button class=btn onclick="dnsMode('ali')">AliDNS</button>
       <span class=stat id=dnsmsg></span>
     </div>
   </section>
@@ -368,9 +366,8 @@ async function load(){
 
   q('host').textContent='@ '+s.ip;
   q('ver').textContent=[s.ver,s.chip,s.slot].filter(Boolean).join(' · ');
-  q('fwinfo').innerHTML=s.ver
-    ? `Current <b class=mono>${esc(s.ver)}</b><span class=sep>|</span>${esc(s.chip||'')}${s.slot?' · '+esc(s.slot):''}${s.build?'<span class=sep>|</span>built '+esc(s.build):''}`
-    : 'Version info unavailable (older firmware)';
+  q('fwinfo').innerHTML='';
+  q('fwinfo').style.display='none';
   q('credwarn').style.display=s.defcreds?'flex':'none';
 
   const on=s.blocking!==false;
@@ -415,11 +412,16 @@ async function load(){
     updateFwPreview();
   }
   if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
-  if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
+  if(s.dnsSource) {
+    const ms=s.dnsMs===null||s.dnsMs===undefined?'':` · ${s.dnsMs} ms`;
+    stat(q('dnsmsg'),'via '+s.dnsSource+ms);
+  }
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
   if(document.activeElement!==q('staticmask')) q('staticmask').value=s.staticMask||'';
   if(document.activeElement!==q('staticgw'))   q('staticgw').value=s.staticGw||'';
-  if(document.activeElement!==q('staticdns'))  q('staticdns').value=s.staticDns||'';
+  if(document.activeElement!==q('staticdns')) {
+    q('staticdns').value=s.staticDns||s.dns||'';
+  }
 
   if(!q('ustat').textContent) stat(q('ustat'),s.upstat||'');
   if(!q('fwstat').textContent) stat(q('fwstat'),s.fwstat||'');
