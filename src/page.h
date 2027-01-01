@@ -56,7 +56,6 @@ header{
   margin:0 0 14px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);
   background:rgba(255,255,255,.025);font-size:12px;color:var(--dim);
 }
-}
 .fwmeta b{color:var(--fg);font-weight:650}
 .fwmeta .mono{color:var(--blue);font-size:12px}
 .fwmeta .sep{color:var(--dim-2)}
@@ -149,13 +148,6 @@ input[type=file]::file-selector-button:hover{background:#243141;border-color:#43
 
 /* ---------- tables ---------- */
 .table-wrap{overflow-x:auto;margin:2px -4px 0;padding:0 4px}
-.dns-grid .cell{padding:9px 10px;border-bottom:1px solid var(--line);font-size:12px;white-space:nowrap}
-.dns-grid .head{background:rgba(255,255,255,.025);color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.5px}
-.dns-grid .num{text-align:right;font-variant-numeric:tabular-nums}
-.dns-grid .ok{color:var(--green)}
-.dns-grid .bad{color:var(--red)}
-.dns-grid .ip{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.dns-grid .last{border-bottom:0}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td.ip{white-space:nowrap}
 thead th{
@@ -471,14 +463,6 @@ function fetchNow(){
 }
 
 /* ---------- firmware ---------- */
-function fwBaseUrl(){
-  const url=q('fwurl').value.trim();
-  const ver=q('fwver').value.trim();
-  if(!ver) return url;
-  if(url.includes('{ver}')) return url;
-  return url.replace(/\/download\/[^\/]+\//, '/download/{ver}/');
-}
-
 function fwResolvedUrl(){
   let url=q('fwurl').value.trim();
   const ver=q('fwver').value.trim();
@@ -500,14 +484,14 @@ function fwDisplayUrl(){
 
 function updateFwPreview(){
   const input=q('fwurl');
-  const next=fwDisplayUrl();
-  if(input.value!==next) input.value=next;
+  if(document.activeElement!==input) {
+    input.value=fwDisplayUrl();
+  }
 }
 
 function saveFwUrl(){
   stat(q('fwstat'),'saving…','busy');
-  const base=fwBaseUrl();
-  const u=encodeURIComponent(base);
+  const u=encodeURIComponent(q('fwurl').value.trim());
   const v=encodeURIComponent(q('fwver').value.trim());
   req('/setfwurl?u='+u+'&v='+v)
     .then(()=>{
@@ -527,7 +511,7 @@ function fetchFwNow(){
   q('fwver').dataset.dirty='0';
   stat(q('fwstat'),'fetching…','busy');
   const v=encodeURIComponent(q('fwver').value.trim());
-  req('/fetchfw?u='+encodeURIComponent(fwBaseUrl())+'&v='+v)
+  req('/fetchfw?u='+encodeURIComponent(url)+'&v='+v)
     .then(t=>{stat(q('fwstat'),t||'flashing…','ok');load();})
     .catch(e=>stat(q('fwstat'),'✗ '+e.message,'err'));
 }
