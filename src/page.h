@@ -289,7 +289,7 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
     </div>
     <div class=actions>
       <button class=btn onclick="presetDns('94.140.14.14')">AdGuard</button>
-      <button class=btn onclick="dnsMode('ali')">Ali DNS</button>
+      <button class=btn onclick="dnsMode('router')">Ali DNS</button>
       <button class=btn onclick="dnsMode('reset')">Default</button>
       <span class=stat id=dnsmsg></span>
     </div>
@@ -410,12 +410,16 @@ async function load(){
     updateFwPreview();
   }
   if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
-  const dnsLatency = s.dnsLatency > 0 ? ` · ${s.dnsLatency} ms` : '';
-  if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource+dnsLatency);
+  if(s.dnsSource) {
+    const latency = s.dnsOk ? ` · ${s.dnsMs} ms` : '';
+    stat(q('dnsmsg'),'via '+s.dnsSource+latency);
+  }
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
   if(document.activeElement!==q('staticmask')) q('staticmask').value=s.staticMask||'';
   if(document.activeElement!==q('staticgw'))   q('staticgw').value=s.staticGw||'';
-  if(document.activeElement!==q('staticdns'))  q('staticdns').value=s.staticDns||'';
+  if(document.activeElement!==q('staticdns')) {
+    q('staticdns').value = s.staticIp ? (s.dns || s.staticDns || '') : '';
+  }
 
   if(!q('ustat').textContent) stat(q('ustat'),s.upstat||'');
   if(!q('fwstat').textContent) stat(q('fwstat'),s.fwstat||'');
@@ -597,9 +601,12 @@ function savePass(){
 }
 
 function forgetWifi(){
-  req('/forgetwifi').then(t=>alert(t)).catch(e=>alert('✗ '+e.message));
+  req('/forgetwifi')
+    .then(()=>alert('Saved. Device is rebooting into setup mode.'))
+    .catch(e=>alert('✗ '+e.message));
 }
 
 load();
 setInterval(load,3000);
-</script></body></html>)HTML";
+</script>
+</body></html>)HTML";
