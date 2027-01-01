@@ -429,14 +429,17 @@ async function load(){
   }
   if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dnsText||s.dns||'';
   if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
-  q('dnst').tBodies[0].innerHTML=(s.dnsList||[]).map(d=>`<tr>
-    <td class="mono ip">${esc(d.ip)}</td>
+  q('dnst').tBodies[0].innerHTML=(s.dnsList||[]).map((d,i)=>{
+    const diag=(s.dnsDiag||[])[i]||{};
+    const route=diag.route?` · gw ${esc(diag.route)}`:'';
+    return `<tr>
+    <td class="mono ip">${esc(d.ip)}${route}</td>
     <td class=num>${d.ok?d.ms+' ms':'—'}</td>
     <td class=num>${fmt(d.req)}</td>
     <td class=num>${fmt(d.ans)}</td>
     <td class=num style="color:var(--green)">${fmt(d.used)}</td>
     <td class=num>${d.rate}%</td>
-  </tr>`).join('') || '<tr><td colspan=6 class=empty>No DNS statistics</td></tr>';
+  </tr>`;}).join('') || '<tr><td colspan=6 class=empty>No DNS statistics</td></tr>';
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
   if(document.activeElement!==q('staticmask')) q('staticmask').value=s.staticMask||'';
   if(document.activeElement!==q('staticgw'))   q('staticgw').value=s.staticGw||'';
