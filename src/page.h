@@ -56,11 +56,7 @@ header{
   margin:0 0 14px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);
   background:rgba(255,255,255,.025);font-size:12px;color:var(--dim);
 }
-.fwstats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:10px 0 14px}
-.fwstats>div{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
-.fwstats span{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
-.fwstats b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:760px){.fwstats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+}
 .fwmeta b{color:var(--fg);font-weight:650}
 .fwmeta .mono{color:var(--blue);font-size:12px}
 .fwmeta .sep{color:var(--dim-2)}
@@ -153,7 +149,6 @@ input[type=file]::file-selector-button:hover{background:#243141;border-color:#43
 
 /* ---------- tables ---------- */
 .table-wrap{overflow-x:auto;margin:2px -4px 0;padding:0 4px}
-.dns-grid{display:grid;grid-template-columns:minmax(150px,1.2fr) repeat(4,minmax(72px,.55fr));gap:0;overflow-x:auto;border:1px solid var(--line);border-radius:10px}
 .dns-grid .cell{padding:9px 10px;border-bottom:1px solid var(--line);font-size:12px;white-space:nowrap}
 .dns-grid .head{background:rgba(255,255,255,.025);color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.5px}
 .dns-grid .num{text-align:right;font-variant-numeric:tabular-nums}
@@ -161,7 +156,6 @@ input[type=file]::file-selector-button:hover{background:#243141;border-color:#43
 .dns-grid .bad{color:var(--red)}
 .dns-grid .ip{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .dns-grid .last{border-bottom:0}
-#dnsips{min-height:74px;resize:vertical;line-height:1.5}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td.ip{white-space:nowrap}
 thead th{
@@ -244,13 +238,6 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
     <h2>Firmware</h2>
     <p class=desc>Upload a local build, or pull one from a URL.</p>
     <div class=fwmeta id=fwinfo>Loading version…</div>
-    <div class=fwstats id=fwstats>
-      <div><span>Version</span><b id=fwverinfo>—</b></div>
-      <div><span>Chip</span><b id=fwchip>—</b></div>
-      <div><span>OTA slot</span><b id=fwslot>—</b></div>
-      <div><span>app0</span><b id=fwapp0>—</b></div>
-      <div><span>Clients</span><b id=fwclients>—</b></div>
-    </div>
     <div class=form-row>
       <div class=field><label>Local image</label><input type=file id=fwb accept=.bin></div>
       <button class="btn primary" onclick="document.getElementById('fwf').requestSubmit()">Flash</button>
@@ -305,21 +292,17 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
 
   <section class=sec>
     <h2>Upstream DNS</h2>
-    <p class=desc>并行查询，返回最快的有效响应；统计每个服务器的请求、成功和实际采用次数。</p>
+    <p class=desc>Where allowed lookups are forwarded.</p>
     <div class=form-row>
-      <div class=field style="flex:1 1 300px"><label>DNS servers（每行一个，最多 4 个）</label><textarea id=dnsips rows=3 placeholder="223.5.5.5&#10;119.29.29.29"></textarea></div>
-      <div class=actions style="margin:0">
-        <button class="btn primary" onclick=saveDns()>Save</button>
-        <button class=btn onclick="dnsMode('router')">Router</button>
-        <button class=btn onclick="dnsMode('reset')">Default</button>
-      </div>
+      <div class=field><label>Server</label><input id=dnsip placeholder="9.9.9.9" autocomplete=off></div>
+      <button class="btn primary" onclick=saveDns()>Save</button>
     </div>
-    <div class=table-wrap>
-      <div class=dns-grid id=dnstable>
-        <div class="cell head">Server</div><div class="cell head num">Latency</div><div class="cell head num">Requests</div><div class="cell head num">Success</div><div class="cell head num">Used</div>
-      </div>
+    <div class=actions>
+      <button class=btn onclick="presetDns('94.140.14.14')">AdGuard</button>
+      <button class=btn onclick="dnsMode('router')">Router DNS</button>
+      <button class=btn onclick="dnsMode('reset')">Default</button>
+      <span class=stat id=dnsmsg></span>
     </div>
-    <div class=actions><span class=stat id=dnsmsg></span></div>
   </section>
 
   <section class=sec>
@@ -393,15 +376,9 @@ async function load(){
 
   q('host').textContent='@ '+s.ip;
   q('ver').textContent=[s.ver,s.chip,s.slot].filter(Boolean).join(' · ');
-  const fwInfo = s.ver
+  q('fwinfo').innerHTML=s.ver
     ? `Current <b class=mono>${esc(s.ver)}</b><span class=sep>|</span>${esc(s.chip||'')}${s.slot?' · '+esc(s.slot):''}${s.build?'<span class=sep>|</span>built '+esc(s.build):''}`
     : 'Version info unavailable (older firmware)';
-  q('fwinfo').innerHTML=fwInfo;
-  q('fwverinfo').textContent=s.ver||'—';
-  q('fwchip').textContent=s.chip||'—';
-  q('fwslot').textContent=s.slot||'—';
-  q('fwapp0').textContent=s.app0||'—';
-  q('fwclients').textContent=String((s.clients||[]).length);
   q('credwarn').style.display=s.defcreds?'flex':'none';
 
   const on=s.blocking!==false;
@@ -445,10 +422,8 @@ async function load(){
     q('fwver').value=s.fwver||'';
     updateFwPreview();
   }
-  if(document.activeElement!==q('dnsips')) q('dnsips').value=s.dnsText||s.dns||'';
+  if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
   if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
-  const rows=(s.dnsList||[]).map((d,i)=>`<div class="cell ip">${esc(d.ip)}</div><div class="cell num ${d.ok?'ok':'bad'}">${d.ok?d.ms+' ms':'—'}</div><div class="cell num">${fmt(d.req)}</div><div class="cell num">${fmt(d.ans)} · ${d.rate}%</div><div class="cell num">${fmt(d.used)}</div>`).join('');
-  q('dnstable').innerHTML='<div class="cell head">Server</div><div class="cell head num">Latency</div><div class="cell head num">Requests</div><div class="cell head num">Success</div><div class="cell head num">Used</div>'+(rows||'<div class="cell empty" style="grid-column:1/-1">No DNS server</div>');
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
   if(document.activeElement!==q('staticmask')) q('staticmask').value=s.staticMask||'';
   if(document.activeElement!==q('staticgw'))   q('staticgw').value=s.staticGw||'';
@@ -496,6 +471,14 @@ function fetchNow(){
 }
 
 /* ---------- firmware ---------- */
+function fwBaseUrl(){
+  const url=q('fwurl').value.trim();
+  const ver=q('fwver').value.trim();
+  if(!ver) return url;
+  if(url.includes('{ver}')) return url;
+  return url.replace(/\/download\/[^\/]+\//, '/download/{ver}/');
+}
+
 function fwResolvedUrl(){
   let url=q('fwurl').value.trim();
   const ver=q('fwver').value.trim();
@@ -517,14 +500,14 @@ function fwDisplayUrl(){
 
 function updateFwPreview(){
   const input=q('fwurl');
-  if(document.activeElement!==input) {
-    input.value=fwDisplayUrl();
-  }
+  const next=fwDisplayUrl();
+  if(input.value!==next) input.value=next;
 }
 
 function saveFwUrl(){
   stat(q('fwstat'),'saving…','busy');
-  const u=encodeURIComponent(q('fwurl').value.trim());
+  const base=fwBaseUrl();
+  const u=encodeURIComponent(base);
   const v=encodeURIComponent(q('fwver').value.trim());
   req('/setfwurl?u='+u+'&v='+v)
     .then(()=>{
@@ -544,7 +527,7 @@ function fetchFwNow(){
   q('fwver').dataset.dirty='0';
   stat(q('fwstat'),'fetching…','busy');
   const v=encodeURIComponent(q('fwver').value.trim());
-  req('/fetchfw?u='+encodeURIComponent(url)+'&v='+v)
+  req('/fetchfw?u='+encodeURIComponent(fwBaseUrl())+'&v='+v)
     .then(t=>{stat(q('fwstat'),t||'flashing…','ok');load();})
     .catch(e=>stat(q('fwstat'),'✗ '+e.message,'err'));
 }
@@ -591,14 +574,14 @@ q('upf').onsubmit=async e=>{
 
 /* ---------- network ---------- */
 function saveDns(){
-  const v=q('dnsips').value.trim();
+  const v=q('dnsip').value.trim();
   if(!v) return;
-  stat(q('dnsmsg'),'saving…','busy');
-  req('/setdns?ips='+encodeURIComponent(v))
+  req('/setdns?ip='+encodeURIComponent(v))
     .then(()=>{stat(q('dnsmsg'),'saved','ok');load();})
     .catch(e=>stat(q('dnsmsg'),'✗ '+e.message,'err'));
 }
 
+function presetDns(ip){ q('dnsip').value=ip; saveDns(); }
 function dnsMode(m){ req('/setdns?'+m+'=1').then(load).catch(e=>alert('✗ '+e.message)); }
 
 function saveStaticIP(){
