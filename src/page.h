@@ -1,4 +1,6 @@
 #pragma once
+// Dashboard HTML for the ESP32 AdBlocker web UI, kept in its own header so the
+// Arduino IDE preprocessor doesn't choke on the inlined markup (issue #6).
 
 const char PAGE[] PROGMEM = R"HTML(<!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
@@ -30,6 +32,7 @@ body{
 }
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 
+/* ---------- header ---------- */
 header{
   position:sticky;top:0;z-index:20;
   display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;
@@ -48,7 +51,14 @@ header{
 #ver:empty{display:none}
 #ver::before{content:"·";margin:0 6px;color:var(--dim-2)}
 #ver{color:var(--blue);font-variant-numeric:tabular-nums}
-
+.fwmeta{
+  display:flex;flex-wrap:wrap;gap:5px 14px;align-items:center;
+  margin:0 0 14px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);
+  background:rgba(255,255,255,.025);font-size:12px;color:var(--dim);
+}
+.fwmeta b{color:var(--fg);font-weight:650}
+.fwmeta .mono{color:var(--blue);font-size:12px}
+.fwmeta .sep{color:var(--dim-2)}
 .status{
   display:flex;align-items:center;gap:10px;
   padding:6px 8px 6px 12px;border-radius:999px;
@@ -59,9 +69,11 @@ header{
 .status b{font-size:13px;font-weight:650;white-space:nowrap}
 .status select{width:auto;height:30px;padding:0 8px;font-size:12px;border-radius:8px}
 
+/* ---------- layout ---------- */
 .wrap{max-width:1040px;margin:0 auto;padding:18px 20px 44px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
 
+/* ---------- kpi cards ---------- */
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin-bottom:16px}
 .kpi{
   position:relative;overflow:hidden;
@@ -74,6 +86,7 @@ header{
 .kpi .v{font-size:19px;font-weight:700;letter-spacing:-.2px;font-variant-numeric:tabular-nums}
 .kpi .l{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px;margin-top:3px}
 
+/* ---------- sections ---------- */
 .sec{
   background:linear-gradient(180deg,rgba(23,32,44,.86),var(--card));
   border:1px solid var(--line);border-radius:var(--r);
@@ -83,6 +96,7 @@ header{
 .sec h2::before{content:"";width:3px;height:14px;border-radius:2px;background:var(--green);opacity:.85}
 .sec p.desc{margin:0 0 15px;font-size:12px;color:var(--dim);line-height:1.5}
 
+/* ---------- form controls ---------- */
 .field{display:flex;flex-direction:column;gap:6px;flex:1 1 170px;min-width:0}
 .field label{font-size:10.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px}
 input,select{
@@ -110,6 +124,7 @@ input[type=file]::file-selector-button:hover{background:#243141;border-color:#43
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .unit{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim)}
 .unit input{width:62px;padding:0 8px;text-align:center}
+.sep{color:var(--dim-2);padding-bottom:9px}
 
 .btn{
   height:35px;padding:0 15px;border-radius:var(--r-sm);
@@ -131,6 +146,7 @@ input[type=file]::file-selector-button:hover{background:#243141;border-color:#43
 .stat.ok{color:var(--green)}
 .stat.err{color:var(--red)}
 
+/* ---------- tables ---------- */
 .table-wrap{overflow-x:auto;margin:2px -4px 0;padding:0 4px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 td.ip{white-space:nowrap}
@@ -151,6 +167,7 @@ td.act{text-align:right;width:1%;white-space:nowrap}
 }
 .empty{color:var(--dim-2);font-size:12.5px;font-style:italic;padding:10px}
 
+/* ---------- misc ---------- */
 .alert{
   display:none;align-items:flex-start;gap:10px;
   margin-bottom:14px;padding:12px 14px;border-radius:var(--r);
@@ -337,6 +354,7 @@ async function req(url,opt){
   return t;
 }
 
+/* ---------- status ---------- */
 function togglePause(){
   const on=q('blockstate').dataset.on==='1';
   req(on?'/pause?s='+q('pausedur').value:'/resume').then(load).catch(()=>{});
@@ -383,28 +401,27 @@ async function load(){
     .map(d=>`<tr><td class=domain>${esc(d)}</td><td class=act><button class="btn sm danger" data-d="${esc(d)}">Remove</button></td></tr>`)
     .join('') || '<tr><td colspan=2 class=empty>No custom rules</td></tr>';
 
-  if(document.activeElement!==q('uurl')) q('uurl').value=s.upurl||'';
-  if(document.activeElement!==q('uiv')) q('uiv').value=s.upiv||24;
-
+  if(document.activeElement!==q('uurl'))  q('uurl').value=s.upurl||'';
+  if(document.activeElement!==q('uiv'))   q('uiv').value=s.upiv||24;
   const fwDirty = q('fwurl').dataset.dirty==='1' || q('fwver').dataset.dirty==='1';
   if(!fwDirty){
     q('fwurl').value=s.fwurl||'';
     q('fwver').value=s.fwver||'';
     updateFwPreview();
   }
-
   if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
-  if(s.dnsSource) stat(q('dnsmsg'),s.dnsSource+(s.dnsOk?' · '+s.dnsMs+' ms':''));
-
-  if(document.activeElement!==q('staticdns')) q('staticdns').value=s.staticDns||'';
-  if(document.activeElement!==q('staticip')) q('staticip').value=s.staticIp||'';
+  const dnsLatency = s.dnsLatency > 0 ? ` · ${s.dnsLatency} ms` : '';
+  if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource+dnsLatency);
+  if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
   if(document.activeElement!==q('staticmask')) q('staticmask').value=s.staticMask||'';
-  if(document.activeElement!==q('staticgw')) q('staticgw').value=s.staticGw||'';
+  if(document.activeElement!==q('staticgw'))   q('staticgw').value=s.staticGw||'';
+  if(document.activeElement!==q('staticdns'))  q('staticdns').value=s.staticDns||'';
 
   if(!q('ustat').textContent) stat(q('ustat'),s.upstat||'');
   if(!q('fwstat').textContent) stat(q('fwstat'),s.fwstat||'');
 }
 
+/* ---------- domains ---------- */
 function addDom(){
   const d=q('dom').value.trim();
   if(!d) return;
@@ -425,6 +442,7 @@ q('cl').addEventListener('click',e=>{
   req('/unblock?d='+encodeURIComponent(b.dataset.d)).then(load).catch(e=>alert('✗ '+e.message));
 });
 
+/* ---------- blocklist ---------- */
 function saveUpd(){
   const h=parseInt(q('uiv').value)||24;
   stat(q('ustat'),'saving…','busy');
@@ -440,15 +458,15 @@ function fetchNow(){
     .catch(e=>stat(q('ustat'),'✗ '+e.message,'err'));
 }
 
+/* ---------- firmware ---------- */
 function fwResolvedUrl(){
   let url=q('fwurl').value.trim();
   const ver=q('fwver').value.trim();
   if(!ver) return url;
-
   if(url.includes('{ver}')) {
     return url.replaceAll('{ver}',encodeURIComponent(ver));
   }
-
+  // 兼容旧链接：自动替换最后一个 release 版本目录，例如 /download/v1.2.5/
   return url.replace(/\/download\/[^/]+\//, '/download/'+encodeURIComponent(ver)+'/');
 }
 
@@ -456,7 +474,6 @@ function fwDisplayUrl(){
   const url=q('fwurl').value.trim();
   const ver=q('fwver').value.trim();
   if(!ver) return url;
-
   if(url.includes('{ver}')) return url.replaceAll('{ver}',ver);
   return url.replace(/\/download\/[^/]+\//, '/download/'+ver+'/');
 }
@@ -472,7 +489,6 @@ function saveFwUrl(){
   stat(q('fwstat'),'saving…','busy');
   const u=encodeURIComponent(q('fwurl').value.trim());
   const v=encodeURIComponent(q('fwver').value.trim());
-
   req('/setfwurl?u='+u+'&v='+v)
     .then(()=>{
       q('fwurl').dataset.dirty='0';
@@ -486,14 +502,11 @@ function saveFwUrl(){
 function fetchFwNow(){
   const url=fwResolvedUrl();
   if(!url){ stat(q('fwstat'),'set URL first','err'); return; }
-
   q('fwurl').value=fwDisplayUrl();
   q('fwurl').dataset.dirty='0';
   q('fwver').dataset.dirty='0';
-
   stat(q('fwstat'),'fetching…','busy');
   const v=encodeURIComponent(q('fwver').value.trim());
-
   req('/fetchfw?u='+encodeURIComponent(url)+'&v='+v)
     .then(t=>{stat(q('fwstat'),t||'flashing…','ok');load();})
     .catch(e=>stat(q('fwstat'),'✗ '+e.message,'err'));
@@ -503,7 +516,6 @@ q('fwver').addEventListener('input',()=>{
   q('fwver').dataset.dirty='1';
   updateFwPreview();
 });
-
 q('fwurl').addEventListener('input',()=>{
   q('fwurl').dataset.dirty='1';
   updateFwPreview();
@@ -513,11 +525,8 @@ q('fwf').onsubmit=async e=>{
   e.preventDefault();
   const f=q('fwb').files[0];
   if(!f) return;
-
   stat(q('fwstat'),'flashing '+(f.size/1048576).toFixed(2)+' MB…','busy');
-  const fd=new FormData();
-  fd.append('f',f);
-
+  const fd=new FormData(); fd.append('f',f);
   try{
     await fetch('/update',{method:'POST',headers:HDRS,body:fd});
     stat(q('fwstat'),'✓ rebooting, reconnect in ~15s','ok');
@@ -526,97 +535,63 @@ q('fwf').onsubmit=async e=>{
   }
 };
 
+/* ---------- blocklist upload ---------- */
 q('upf').onsubmit=async e=>{
   e.preventDefault();
   const f=q('blf').files[0];
   if(!f) return;
-
   stat(q('ustat'),'uploading '+(f.size/1048576).toFixed(2)+' MB…','busy');
-  const fd=new FormData();
-  fd.append('f',f);
-
+  const fd=new FormData(); fd.append('f',f);
   try{
     await req('/upload',{method:'POST',body:fd});
     stat(q('ustat'),'✓ updated','ok');
   }catch(err){
     stat(q('ustat'),'✗ '+err.message,'err');
   }
-
   q('blf').value='';
   setTimeout(load,600);
 };
 
+/* ---------- network ---------- */
 function saveDns(){
   const v=q('dnsip').value.trim();
   if(!v) return;
-
   req('/setdns?ip='+encodeURIComponent(v))
     .then(()=>{stat(q('dnsmsg'),'saved','ok');load();})
     .catch(e=>stat(q('dnsmsg'),'✗ '+e.message,'err'));
 }
 
-function presetDns(ip){
-  q('dnsip').value=ip;
-  saveDns();
-}
-
-function dnsMode(m){
-  req('/setdns?'+m+'=1').then(()=>{
-    q('dnsip').value='';
-    load();
-  }).catch(e=>alert('✗ '+e.message));
-}
+function presetDns(ip){ q('dnsip').value=ip; saveDns(); }
+function dnsMode(m){ req('/setdns?'+m+'=1').then(load).catch(e=>alert('✗ '+e.message)); }
 
 function saveStaticIP(){
-  const ip=q('staticip').value.trim();
-  const mask=q('staticmask').value.trim();
-  const gw=q('staticgw').value.trim();
-  const dns=q('staticdns').value.trim();
-
-  if(!ip||!mask||!gw){
-    alert('IP, mask and gateway are required');
-    return;
-  }
-
+  const ip=q('staticip').value.trim(),mask=q('staticmask').value.trim(),gw=q('staticgw').value.trim(),dns=q('staticdns').value.trim();
+  if(!ip||!mask||!gw){ alert('IP, mask and gateway are required'); return; }
   stat(q('staticmsg'),'saving…','busy');
-
-  req('/setstaticip?ip='+encodeURIComponent(ip)+
-      '&mask='+encodeURIComponent(mask)+
-      '&gw='+encodeURIComponent(gw)+
-      '&dns='+encodeURIComponent(dns))
+  req('/setstaticip?ip='+encodeURIComponent(ip)+'&mask='+encodeURIComponent(mask)+'&gw='+encodeURIComponent(gw)+'&dns='+encodeURIComponent(dns))
     .then(()=>stat(q('staticmsg'),'saved, rebooting…','ok'))
     .catch(e=>stat(q('staticmsg'),'✗ '+e.message,'err'));
 }
 
 function clearStaticIP(){
   if(!confirm('Switch to DHCP?')) return;
-
   stat(q('staticmsg'),'clearing…','busy');
-
   req('/clearstaticip')
     .then(()=>stat(q('staticmsg'),'saved, rebooting…','ok'))
     .catch(e=>stat(q('staticmsg'),'✗ '+e.message,'err'));
 }
 
+/* ---------- security ---------- */
 function savePass(){
-  const w=q('newweb').value;
-  const o=q('newota').value;
-
+  const w=q('newweb').value,o=q('newota').value;
   if(!w&&!o) return alert('Enter at least one new password');
   if(w&&w.length<8) return alert('Web password must be at least 8 characters');
   if(o&&o.length<8) return alert('OTA password must be at least 8 characters');
-
   const body=new URLSearchParams();
   if(w) body.set('web',w);
   if(o) body.set('ota',o);
-
   stat(q('passmsg'),'saving…','busy');
-
-  req('/setpass',{
-    method:'POST',
-    headers:{...HDRS,'Content-Type':'application/x-www-form-urlencoded'},
-    body
-  })
+  req('/setpass',{method:'POST',headers:{...HDRS,'Content-Type':'application/x-www-form-urlencoded'},body})
     .then(()=>stat(q('passmsg'),'saved, rebooting…','ok'))
     .catch(e=>stat(q('passmsg'),'✗ '+e.message,'err'));
 }
