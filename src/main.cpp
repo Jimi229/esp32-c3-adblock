@@ -486,43 +486,52 @@ static int buildBlocked(int qend, uint16_t qtype) {
   const uint8_t ans[] = {0xC0,0x0C, 0,1, 0,1, 0,0,1,0x2C, 0,4, 0,0,0,0};
   memcpy(buf + qend, ans, sizeof(ans)); return qend + sizeof(ans);
 }
-struct DnsWait {
-  uint16_t id = 0;
-  uint32_t start = 0;
-  uint8_t qlen = 0;
-  uint8_t q[260] = {};
-  bool active = false;
-  IPAddress clientIp;
-  uint16_t clientPort = 0;
-  uint8_t pending[MAX_UPSTREAMS] = {};
-  uint32_t sentAt[MAX_UPSTREAMS] = {};
-};
-static DnsWait dnsWait;
 static uint16_t dnsNextId = 1;
 
+// One upstream UDP socket can have several outstanding queries.  Each slot
+// remembers the original client so a fast answer can be forwarded.
+static const uint8_t MAX_DNS_WAITERS = 8;
+struct DnsSlot {
+  bool active = false;
+  uint16_t id = 0;
+  uint32_t start = 0;
+  uint32_t sentAt[MAX_UPSTREAMS] = {};
+  bool pending[MAX_UPSTREAMS] = {};
+  uint8_t qlen = 0;
+  uint8_t q[260] = {};
+  IPAddress clientIp;
+  uint16_t clientPort = 0;
+};
+static DnsSlot dnsSlots[MAX_DNS_WAITERS];
+
 static int forwardUpstream(int qlen, int qend, IPAddress cip, uint16_t cport) {
-  if (upstreamCount == 0 || dnsWait.active || qlen < 13 || qlen > (int)sizeof(dnsWait.q)) return 0;
-  upstreamCli.flush();
-  while (upstreamCli.parsePacket() > 0) upstreamCli.flush();
+  if (upstreamCount == 0 || qlen < 13 || qlen > (int)sizeof(DnsSlot::q)) return 0;
+
+  int slot = -1;
+  for (uint8_t i = 0; i < MAX_DNS_WAITERS; i++) {
+    if (!dnsSlots[i].active) { slot = i; break; }
+  }
+  if (slot < 0) return 0;
 
   const uint16_t wid = dnsNextId++;
   const int ql = qend - 12;
-  dnsWait = {};
-  dnsWait.id = wid;
-  dnsWait.start = millis();
-  dnsWait.qlen = (uint8_t)ql;
-  dnsWait.active = true;
-  dnsWait.clientIp = cip;
-  dnsWait.clientPort = cport;
-  if (ql > 0 && ql <= (int)sizeof(dnsWait.q)) memcpy(dnsWait.q, buf + 12, ql);
+  DnsSlot& w = dnsSlots[slot];
+  w = DnsSlot();
+  w.active = true;
+  w.id = wid;
+  w.start = millis();
+  w.qlen = (uint8_t)ql;
+  w.clientIp = cip;
+  w.clientPort = cport;
+  if (ql > 0) memcpy(w.q, buf + 12, ql);
 
   uint8_t packet[260];
   memcpy(packet, buf, qlen);
   packet[0] = wid >> 8;
   packet[1] = wid & 0xFF;
   for (uint8_t i = 0; i < upstreamCount; i++) {
-    dnsWait.pending[i] = true;
-    dnsWait.sentAt[i] = millis();
+    w.pending[i] = true;
+    w.sentAt[i] = millis();
     upstreamList[i].requested++;
     upstreamCli.beginPacket(upstreamList[i].ip, UPSTREAM_PORT);
     upstreamCli.write(packet, qlen);
@@ -531,75 +540,87 @@ static int forwardUpstream(int qlen, int qend, IPAddress cip, uint16_t cport) {
   return 0;
 }
 
+static void finishDnsSlot(uint8_t slot) {
+  dnsSlots[slot].active = false;
+}
+
 static void dnsTimeoutPending() {
-  if (!dnsWait.active) return;
-  for (uint8_t i = 0; i < upstreamCount; i++) {
-    if (dnsWait.pending[i]) {
-      dnsWait.pending[i] = false;
-      upstreamList[i].lastSuccess = false;
+  uint32_t now = millis();
+  for (uint8_t k = 0; k < MAX_DNS_WAITERS; k++) {
+    DnsSlot& w = dnsSlots[k];
+    if (!w.active) continue;
+    if (now - w.start >= 1000) {
+      for (uint8_t i = 0; i < upstreamCount; i++) {
+        if (w.pending[i]) {
+          w.pending[i] = false;
+          upstreamList[i].lastSuccess = false;
+        }
+      }
+      finishDnsSlot(k);
     }
   }
-  dnsWait.active = false;
 }
 
 static void pollDnsResponses() {
-  if (!dnsWait.active) return;
-  if (millis() - dnsWait.start >= 1000) { dnsTimeoutPending(); return; }
-
   while (upstreamCli.parsePacket() > 0) {
     IPAddress remote = upstreamCli.remoteIP();
     uint16_t rp = upstreamCli.remotePort();
     int n = upstreamCli.read(buf, sizeof(buf));
     upstreamCli.flush();
     if (n < 12 || rp != UPSTREAM_PORT) continue;
-    if (buf[0] != (dnsWait.id >> 8) || buf[1] != (dnsWait.id & 0xFF)) continue;
-    if (dnsWait.qlen > 0 && (n < 12 + dnsWait.qlen || memcmp(buf + 12, dnsWait.q, dnsWait.qlen) != 0)) continue;
 
-    int idx = -1;
-    for (uint8_t i = 0; i < upstreamCount; i++) {
-      if (dnsWait.pending[i] && remote == upstreamList[i].ip) { idx = i; break; }
+    int slot = -1, idx = -1;
+    for (uint8_t k = 0; k < MAX_DNS_WAITERS && slot < 0; k++) {
+      DnsSlot& w = dnsSlots[k];
+      if (!w.active || buf[0] != (w.id >> 8) || buf[1] != (w.id & 0xFF)) continue;
+      if (w.qlen > 0 && (n < 12 + w.qlen || memcmp(buf + 12, w.q, w.qlen) != 0)) continue;
+      for (uint8_t i = 0; i < upstreamCount; i++) {
+        if (w.pending[i] && remote == upstreamList[i].ip) { slot = k; idx = i; break; }
+      }
     }
-    if (idx < 0) continue;
+    if (slot < 0 || idx < 0) continue;
 
-    uint32_t el = millis() - dnsWait.sentAt[idx];
+    DnsSlot& w = dnsSlots[slot];
+    uint32_t el = millis() - w.sentAt[idx];
     upstreamList[idx].lastMs = el;
     upstreamList[idx].lastSuccess = true;
     upstreamList[idx].lastOk = millis();
     upstreamList[idx].answered++;
     upstreamList[idx].used++;
-    dnsWait.pending[idx] = false;
+    w.pending[idx] = false;
 
-    uint8_t cid0 = buf[0], cid1 = buf[1];
-    buf[0] = cid0;
-    buf[1] = cid1;
-    dnsServer.beginPacket(dnsWait.clientIp, dnsWait.clientPort);
+    dnsServer.beginPacket(w.clientIp, w.clientPort);
     dnsServer.write(buf, n);
     dnsServer.endPacket();
-    dnsWait.active = false;
-    break;
+    finishDnsSlot(slot);
   }
 }
 
 static void dnsRetryPending() {
-  if (!dnsWait.active) return;
-  for (uint8_t i = 0; i < upstreamCount; i++) {
-    if (!dnsWait.pending[i]) continue;
-    if (millis() - dnsWait.sentAt[i] < 300) continue;
-    uint8_t query[260];
-    memcpy(query, dnsWait.q, dnsWait.qlen);
-    query[0] = dnsWait.id >> 8;
-    query[1] = dnsWait.id & 0xFF;
-    dnsWait.sentAt[i] = millis();
-    upstreamList[i].requested++;
-    upstreamCli.beginPacket(upstreamList[i].ip, UPSTREAM_PORT);
-    upstreamCli.write(query, dnsWait.qlen);
-    upstreamCli.endPacket();
+  uint32_t now = millis();
+  for (uint8_t k = 0; k < MAX_DNS_WAITERS; k++) {
+    DnsSlot& w = dnsSlots[k];
+    if (!w.active) continue;
+    for (uint8_t i = 0; i < upstreamCount; i++) {
+      if (!w.pending[i] || now - w.sentAt[i] < 300) continue;
+      uint8_t query[260];
+      memcpy(query, w.q, w.qlen);
+      query[0] = w.id >> 8;
+      query[1] = w.id & 0xFF;
+      w.sentAt[i] = now;
+      upstreamList[i].requested++;
+      upstreamCli.beginPacket(upstreamList[i].ip, UPSTREAM_PORT);
+      upstreamCli.write(query, w.qlen);
+      upstreamCli.endPacket();
+    }
   }
 }
 
 
 static void startDnsProbe() {
-  if (upstreamCount == 0 || dnsProbeActive || dnsWait.active || millis() - lastDnsProbe < 30000) return;
+  bool anyDnsWaiter = false;
+  for (uint8_t i = 0; i < MAX_DNS_WAITERS; i++) if (dnsSlots[i].active) { anyDnsWaiter = true; break; }
+  if (upstreamCount == 0 || dnsProbeActive || anyDnsWaiter || millis() - lastDnsProbe < 30000) return;
   lastDnsProbe = millis();
   dnsProbeActive = true;
   dnsProbeStart = millis();
@@ -661,7 +682,7 @@ static bool handleDns() {
     bool blocked = ban || (blockingOn && dl && numHashes && isBlocked(domain));
     int rlen;
     if (blocked) { rlen = buildBlocked(qend, qtype); totalBlocked++; if (c) c->blocked++; }
-    else if (!dnsWait.active) {
+    else {
       forwardUpstream(qlen, qend, cip, cport);
       totalAllowed++;
       if (c) c->allowed++;
