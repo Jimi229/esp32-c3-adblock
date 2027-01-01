@@ -370,7 +370,14 @@ function togglePause(){
 
 async function load(){
   let s;
-  try{ s=await (await fetch('/stats.json')).json(); }catch(e){ return; }
+  try{
+    const r=await fetch('/stats.json',{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    s=await r.json();
+  }catch(e){
+    q('host').textContent='connecting…';
+    return;
+  }
 
   q('host').textContent='@ '+s.ip;
   q('ver').textContent=[s.ver,s.chip,s.slot].filter(Boolean).join(' · ');
