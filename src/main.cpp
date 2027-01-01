@@ -367,13 +367,13 @@ static void upstreamApply() {
   const IPAddress self = WiFi.localIP();
   clearUpstreamList();
   if (upstreamMode == UP_CUSTOM) {
-    upstreamDns = upstreamSaved;
-    upstreamSource = "custom";
     if (upstreamCountSaved > 0) {
       for (uint8_t i = 0; i < upstreamCountSaved; i++) addUpstream(upstreamSavedList[i]);
     } else if ((uint32_t)upstreamSaved != 0) {
       addUpstream(upstreamSaved);
     }
+    upstreamDns = upstreamCount ? upstreamList[0].ip : upstreamSaved;
+    upstreamSource = "custom";
     return;
   }
   if (upstreamMode == UP_ROUTER) {
@@ -642,6 +642,18 @@ static String dnsStatsJson() {
   return out;
 }
 
+static String dnsDiagnosticsJson() {
+  String out = "[";
+  for (uint8_t i = 0; i < upstreamCount; i++) {
+    if (i) out += ",";
+    out += "{\"ip\":\"" + upstreamList[i].ip.toString() +
+           "\",\"reachable\":" + (WiFi.status() == WL_CONNECTED ? "true" : "false") +
+           ",\"route\":\"" + WiFi.gatewayIP().toString() +
+           "\",\"local\":\"" + WiFi.localIP().toString() + "\"}";
+  }
+  return out + "]";
+}
+
 static void handleStats() {
   uint32_t up = millis() / 1000;
   char ut[24]; snprintf(ut, sizeof(ut), "%ud %uh %um",
@@ -653,7 +665,7 @@ static void handleStats() {
   String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
              ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
              ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
-             ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\",\"dnsText\":\"" + jesc(upstreamConfigText()) + "\",\"dnsList\":[" + dnsStatsJson() + "]" +
+             ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\",\"dnsText\":\"" + jesc(upstreamConfigText()) + "\",\"dnsList\":[" + dnsStatsJson() + "],\"dnsDiag\":" + dnsDiagnosticsJson() +
              ",\"staticIp\":\"" + (staticIpEnabled ? staticIp.toString() : String("")) + "\"" +
              ",\"staticMask\":\"" + (staticIpEnabled ? staticMask.toString() : String("")) + "\"" +
              ",\"staticGw\":\"" + (staticIpEnabled ? staticGw.toString() : String("")) + "\"" +
