@@ -627,13 +627,13 @@ static String dnsStatsJson() {
     uint32_t req = upstreamList[i].requested;
     uint32_t ans = upstreamList[i].answered;
     uint8_t rate = req ? (uint8_t)((ans * 100 + req / 2) / req) : 0;
-    out += "{\\"ip\\":\\"" + upstreamList[i].ip.toString() + "\\",\\"ms\\":" +
+    out += "{\"ip\":\"" + upstreamList[i].ip.toString() + "\",\"ms\":" +
            String(upstreamList[i].lastOk ? upstreamList[i].lastMs : 0) +
-           ",\\"ok\\":" + String(upstreamList[i].lastOk ? "true" : "false") +
-           ",\\"req\\":" + String(req) +
-           ",\\"ans\\":" + String(ans) +
-           ",\\"used\\":" + String(upstreamList[i].used) +
-           ",\\"rate\\":" + String(rate) + "}";
+           ",\"ok\":" + String(upstreamList[i].lastOk ? "true" : "false") +
+           ",\"req\":" + String(req) +
+           ",\"ans\":" + String(ans) +
+           ",\"used\":" + String(upstreamList[i].used) +
+           ",\"rate\":" + String(rate) + "}";
   }
   return out;
 }
