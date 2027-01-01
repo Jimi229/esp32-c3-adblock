@@ -42,9 +42,9 @@
 #endif
 static const IPAddress UPSTREAM(UPSTREAM_IP);   // compile-time fallback
 static const IPAddress ALI_DNS(223, 5, 5, 5);
+static uint32_t upstreamLastMs = 0;
+static bool upstreamLastOk = false;
 static IPAddress upstreamDns;          // runtime upstream, see upstreamApply()
-static uint32_t upstreamLatencyMs = 0;
-static uint32_t upstreamLastQueryMs = 0;
 static const uint16_t DNS_PORT = 53;
 static const char* BLOCKLIST_PATH = "/blocklist.bin";
 static const int HASH_BYTES = 5;
@@ -329,25 +329,22 @@ static Dev* getClient(uint32_t ip) {
 }
 
 // ---------- upstream resolver ----------
-enum UpstreamMode { UP_BUILTIN, UP_ALI, UP_CUSTOM };
+enum UpstreamMode { UP_BUILTIN, UP_ROUTER, UP_CUSTOM };
 static UpstreamMode upstreamMode = UP_BUILTIN;
 static IPAddress    upstreamSaved;
 static const char*  upstreamSource = "built-in";
 static bool usableResolver(const IPAddress& ip) { return (uint32_t)ip != 0 && (uint32_t)ip != 0xFFFFFFFF; }
-static void syncStaticDns() {
-  if (staticIpEnabled) {
-    staticDns = upstreamDns;
-    saveStaticIpConfig(staticIp, staticMask, staticGw, staticDns);
-    applyStaticIpConfig();
-  }
-}
 static void upstreamApply() {
-  if (upstreamMode == UP_CUSTOM) { upstreamDns = upstreamSaved; upstreamSource = "custom"; }
-  else if (upstreamMode == UP_ALI) { upstreamDns = ALI_DNS; upstreamSource = "Ali DNS"; }
-  else { upstreamDns = UPSTREAM; upstreamSource = "default"; }
-  upstreamLatencyMs = 0;
-  upstreamLastQueryMs = 0;
-  syncStaticDns();
+  const IPAddress self = WiFi.localIP();
+  upstreamLastMs = 0;
+  upstreamLastOk = false;
+  if (upstreamMode == UP_CUSTOM) { upstreamDns = upstreamSaved; upstreamSource = "custom"; return; }
+  if (upstreamMode == UP_ROUTER) {
+    upstreamDns = ALI_DNS;
+    upstreamSource = "Ali DNS";
+    return;
+  }
+  upstreamDns = UPSTREAM; upstreamSource = "built-in";
 }
 static void upstreamLoad() {
   upstreamMode = UP_BUILTIN;
@@ -355,7 +352,7 @@ static void upstreamLoad() {
   if (f) {
     String l = f.readStringUntil('\n'); l.trim(); f.close();
     IPAddress ip;
-    if (l == "ali") upstreamMode = UP_ALI;
+    if (l == "router") upstreamMode = UP_ROUTER;
     else if (l.length() && ip.fromString(l) && usableResolver(ip)) { upstreamSaved = ip; upstreamMode = UP_CUSTOM; }
   }
   upstreamApply();
@@ -363,7 +360,7 @@ static void upstreamLoad() {
 static void upstreamSave() {
   if (upstreamMode == UP_BUILTIN) { LittleFS.remove("/upstream.cfg"); return; }
   File f = LittleFS.open("/upstream.cfg", "w"); if (!f) return;
-  f.println(upstreamMode == UP_ALI ? String("ali") : upstreamSaved.toString()); f.close();
+  f.println(upstreamMode == UP_ROUTER ? String("router") : upstreamSaved.toString()); f.close();
 }
 
 // ---------- DNS ----------
@@ -402,7 +399,6 @@ static int forwardUpstream(int qlen, int qend) {
   buf[0] = wid >> 8; buf[1] = wid & 0xFF;
   upstreamCli.beginPacket(upstreamDns, UPSTREAM_PORT); upstreamCli.write(buf, qlen); upstreamCli.endPacket();
   const uint32_t t0 = millis();
-  upstreamLastQueryMs = t0;
   while (millis() - t0 < 1000) {
     int sz = upstreamCli.parsePacket();
     if (sz <= 0) { delay(1); continue; }
@@ -412,10 +408,12 @@ static int forwardUpstream(int qlen, int qend) {
     if (!fromUp || n < 12 || sz > (int)sizeof(buf)) continue;
     if (buf[0] != (wid >> 8) || buf[1] != (wid & 0xFF)) continue;
     if (haveQ && (n < 12 + ql || memcmp(buf + 12, q, ql) != 0)) continue;
-    upstreamLatencyMs = millis() - t0;
+    upstreamLastMs = millis() - t0;
+    upstreamLastOk = true;
     buf[0] = cid0; buf[1] = cid1;
     return n;
   }
+  upstreamLastOk = false;
   return 0;
 }
 static bool handleDns() {
@@ -469,7 +467,7 @@ static void handleStats() {
   String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
              ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
              ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
-             ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\",\"dnsLatency\":" + String(upstreamLatencyMs) + "," +
+             ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\",\"dnsMs\":" + String(upstreamLastOk ? upstreamLastMs : 0) + ",\"dnsOk\":" + (upstreamLastOk ? "true" : "false") +
              ",\"staticIp\":\"" + (staticIpEnabled ? staticIp.toString() : String("")) + "\"" +
              ",\"staticMask\":\"" + (staticIpEnabled ? staticMask.toString() : String("")) + "\"" +
              ",\"staticGw\":\"" + (staticIpEnabled ? staticGw.toString() : String("")) + "\"" +
@@ -913,7 +911,7 @@ void setup() {
   web.on("/setdns", []() {
     if (!requireAuth()) return;
     if (web.hasArg("reset")) upstreamMode = UP_BUILTIN;
-    else if (web.hasArg("ali")) upstreamMode = UP_ALI;
+    else if (web.hasArg("router")) upstreamMode = UP_ROUTER;
     else {
       IPAddress v;
       if (!v.fromString(web.arg("ip"))) { web.send(400, "text/plain", "not an IPv4 address"); return; }
@@ -922,6 +920,13 @@ void setup() {
       upstreamSaved = v; upstreamMode = UP_CUSTOM;
     }
     upstreamSave(); upstreamApply();
+    if (staticIpEnabled) {
+      staticDns = upstreamDns;
+      prefs.begin("net", false);
+      prefs.putString("dns", staticDns.toString());
+      prefs.end();
+      applyStaticIpConfig();
+    }
     Serial.printf("[dns] upstream -> %s (%s)\n", upstreamDns.toString().c_str(), upstreamSource);
     web.send(200, "text/plain", upstreamDns.toString());
   });
