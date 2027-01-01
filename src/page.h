@@ -284,22 +284,16 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
 
   <section class=sec>
     <h2>Upstream DNS</h2>
-    <p class=desc>最多 4 个；并行查询，采用最快有效响应。</p>
+    <p class=desc>Where allowed lookups are forwarded.</p>
     <div class=form-row>
-      <div class=field><label>Servers（每行一个，或用逗号分隔）</label><textarea id=dnsip rows=3 placeholder="223.5.5.5&#10;119.29.29.29" style="width:100%;resize:vertical;min-height:74px;padding:9px 11px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:#0a0e14;color:var(--fg);font:inherit;font-size:13px"></textarea></div>
-      <div class=actions style="margin:0;align-self:flex-end"><button class="btn primary" onclick=saveDns()>Save</button></div>
+      <div class=field><label>Server</label><input id=dnsip placeholder="9.9.9.9" autocomplete=off></div>
+      <button class="btn primary" onclick=saveDns()>Save</button>
     </div>
     <div class=actions>
-      <button class=btn onclick="presetDns('223.5.5.5\n119.29.29.29')">AliDNS + DNSPod</button>
+      <button class=btn onclick="presetDns('94.140.14.14')">AdGuard</button>
       <button class=btn onclick="dnsMode('router')">Router DNS</button>
       <button class=btn onclick="dnsMode('reset')">Default</button>
       <span class=stat id=dnsmsg></span>
-    </div>
-    <div class=table-wrap style="margin-top:12px">
-      <table id=dnst>
-        <thead><tr><th>DNS</th><th style="text-align:right">延迟</th><th style="text-align:right">请求</th><th style="text-align:right">成功</th><th style="text-align:right">采用</th><th style="text-align:right">成功率</th></tr></thead>
-        <tbody></tbody>
-      </table>
     </div>
   </section>
 
@@ -370,14 +364,7 @@ function togglePause(){
 
 async function load(){
   let s;
-  try{
-    const r=await fetch('/stats.json',{cache:'no-store'});
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    s=await r.json();
-  }catch(e){
-    q('host').textContent='connecting…';
-    return;
-  }
+  try{ s=await (await fetch('/stats.json')).json(); }catch(e){ return; }
 
   q('host').textContent='@ '+s.ip;
   q('ver').textContent=[s.ver,s.chip,s.slot].filter(Boolean).join(' · ');
@@ -427,19 +414,8 @@ async function load(){
     q('fwver').value=s.fwver||'';
     updateFwPreview();
   }
-  if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dnsText||s.dns||'';
+  if(document.activeElement!==q('dnsip')) q('dnsip').value=s.dns||'';
   if(s.dnsSource) stat(q('dnsmsg'),'via '+s.dnsSource);
-  q('dnst').tBodies[0].innerHTML=(s.dnsList||[]).map((d,i)=>{
-    const diag=(s.dnsDiag||[])[i]||{};
-    const route=diag.route?` · gw ${esc(diag.route)}`:'';
-    return `<tr>
-    <td class="mono ip">${esc(d.ip)}${route}</td>
-    <td class=num>${d.ok?d.ms+' ms':'—'}</td>
-    <td class=num>${fmt(d.req)}</td>
-    <td class=num>${fmt(d.ans)}</td>
-    <td class=num style="color:var(--green)">${fmt(d.used)}</td>
-    <td class=num>${d.rate}%</td>
-  </tr>`;}).join('') || '<tr><td colspan=6 class=empty>No DNS statistics</td></tr>';
   if(document.activeElement!==q('staticip'))   q('staticip').value=s.staticIp||'';
   if(document.activeElement!==q('staticmask')) q('staticmask').value=s.staticMask||'';
   if(document.activeElement!==q('staticgw'))   q('staticgw').value=s.staticGw||'';
@@ -584,8 +560,7 @@ q('upf').onsubmit=async e=>{
 function saveDns(){
   const v=q('dnsip').value.trim();
   if(!v) return;
-  stat(q('dnsmsg'),'saving…','busy');
-  req('/setdns?ips='+encodeURIComponent(v))
+  req('/setdns?ip='+encodeURIComponent(v))
     .then(()=>{stat(q('dnsmsg'),'saved','ok');load();})
     .catch(e=>stat(q('dnsmsg'),'✗ '+e.message,'err'));
 }
