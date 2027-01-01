@@ -500,15 +500,17 @@ static int forwardUpstream(int qlen, int qend, IPAddress cip, uint16_t cport) {
   w.clientPort = cport;
   if (ql > 0) memcpy(w.q, buf + 12, ql);
 
-  buf[0] = wid >> 8;
-  buf[1] = wid & 0xFF;
+  uint8_t query[260];
+  memcpy(query, buf, qlen);
+  query[0] = wid >> 8;
+  query[1] = wid & 0xFF;
   uint32_t now = millis();
   for (uint8_t i = 0; i < upstreamCount; i++) {
     w.pending[i] = true;
     w.sentAt[i] = now;
     upstreamList[i].requested++;
     upstreamCli.beginPacket(upstreamList[i].ip, UPSTREAM_PORT);
-    upstreamCli.write(buf, qlen);
+    upstreamCli.write(query, qlen);
     upstreamCli.endPacket();
   }
   return 0;
@@ -518,14 +520,15 @@ static void pollDnsResponses() {
   while (upstreamCli.parsePacket() > 0) {
     IPAddress remote = upstreamCli.remoteIP();
     uint16_t rp = upstreamCli.remotePort();
-    int n = upstreamCli.read(buf, sizeof(buf));
+    uint8_t resp[512];
+    int n = upstreamCli.read(resp, sizeof(resp));
     if (n < 12 || rp != UPSTREAM_PORT) continue;
 
     int slot = -1, idx = -1;
     for (uint8_t k = 0; k < MAX_DNS_WAITERS && slot < 0; k++) {
       DnsSlot& w = dnsSlots[k];
-      if (!w.active || buf[0] != (w.id >> 8) || buf[1] != (w.id & 0xFF)) continue;
-      if (w.qlen > 0 && (n < 12 + w.qlen || memcmp(buf + 12, w.q, w.qlen) != 0)) continue;
+      if (!w.active || resp[0] != (w.id >> 8) || resp[1] != (w.id & 0xFF)) continue;
+      if (w.qlen > 0 && (n < 12 + w.qlen || memcmp(resp + 12, w.q, w.qlen) != 0)) continue;
       for (uint8_t i = 0; i < upstreamCount; i++) {
         if (w.pending[i] && remote == upstreamList[i].ip) { slot = k; idx = i; break; }
       }
@@ -540,7 +543,7 @@ static void pollDnsResponses() {
     upstreamList[idx].used++;
 
     dnsServer.beginPacket(w.clientIp, w.clientPort);
-    dnsServer.write(buf, n);
+    dnsServer.write(resp, n);
     dnsServer.endPacket();
     for (uint8_t i = 0; i < upstreamCount; i++) w.pending[i] = false;
     w.active = false;
@@ -558,13 +561,14 @@ static void dnsRetryPending() {
     }
     for (uint8_t i = 0; i < upstreamCount; i++) {
       if (!w.pending[i] || now - w.sentAt[i] < 300) continue;
-      memcpy(buf, w.q, w.qlen);
-      buf[0] = w.id >> 8;
-      buf[1] = w.id & 0xFF;
+      uint8_t query[260];
+      memcpy(query, w.q, w.qlen);
+      query[0] = w.id >> 8;
+      query[1] = w.id & 0xFF;
       w.sentAt[i] = now;
       upstreamList[i].requested++;
       upstreamCli.beginPacket(upstreamList[i].ip, UPSTREAM_PORT);
-      upstreamCli.write(buf, w.qlen);
+      upstreamCli.write(query, w.qlen);
       upstreamCli.endPacket();
     }
   }
