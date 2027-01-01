@@ -701,6 +701,22 @@ static void handleStats() {
                         (unsigned)((up % 3600) / 60));
   const esp_partition_t* runPart = esp_ota_get_running_partition();
   const char* slot = runPart ? runPart->label : "";
+  const esp_partition_t* otaData = esp_partition_find_first(
+      ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
+  String app0State = "missing";
+  if (otaData) {
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (esp_ota_get_state_partition(otaData, &state) == ESP_OK) {
+      switch (state) {
+        case ESP_OTA_IMG_NEW: app0State = "new"; break;
+        case ESP_OTA_IMG_PENDING_VERIFY: app0State = "pending-verify"; break;
+        case ESP_OTA_IMG_VALID: app0State = "valid"; break;
+        case ESP_OTA_IMG_INVALID: app0State = "invalid"; break;
+        case ESP_OTA_IMG_ABORTED: app0State = "aborted"; break;
+        default: app0State = "undefined"; break;
+      }
+    }
+  }
   String dnsJson;
   for (uint8_t i = 0; i < upstreamCount; i++) {
     if (i) dnsJson += ",";
@@ -731,7 +747,8 @@ static void handleStats() {
              ",\"resumeIn\":" + (uint32_t)(!blockingOn && resumeAt ? (resumeAt - millis()) / 1000 : 0) +
              ",\"defcreds\":" + ((webPass == "CHANGE_ME_WEB_PASSWORD" || otaPass == "CHANGE_ME_OTA_PASSWORD") ? "true" : "false") +
              ",\"ver\":\"" + jesc(FW_VERSION) + "\",\"build\":\"" + jesc(FW_BUILD) +
-             "\",\"chip\":\"" + jesc(ESP.getChipModel()) + "\",\"slot\":\"" + jesc(slot) + "\"" +
+             "\",\"chip\":\"" + jesc(ESP.getChipModel()) + "\",\"slot\":\"" + jesc(slot) +
+             "\",\"app0\":\"" + jesc(app0State) + "\"" +
              ",\"clients\":[";
   for (int i = 0; i < numClients; i++) { Dev& c = clients[i]; IPAddress ip(c.ip);
     j += (i ? "," : ""); j += "{\"ip\":\"" + ip.toString() + "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed + ",\"banned\":" + (c.banned?"true":"false") + "}"; }
