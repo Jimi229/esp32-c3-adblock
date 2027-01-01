@@ -290,7 +290,9 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
       <button class="btn primary" onclick=saveDns()>Save</button>
     </div>
     <div class=actions>
+      <button class=btn onclick="presetDns('94.140.14.14')">AdGuard</button>
       <button class=btn onclick="dnsMode('ali')">AliDNS</button>
+      <button class=btn onclick="dnsMode('reset')">Default</button>
       <span class=stat id=dnsmsg></span>
     </div>
   </section>
