@@ -680,15 +680,20 @@ static bool handleDns() {
     Dev* c = getClient((uint32_t)cip);
     bool ban = c && c->banned;
     bool blocked = ban || (blockingOn && dl && numHashes && isBlocked(domain));
-    int rlen;
-    if (blocked) { rlen = buildBlocked(qend, qtype); totalBlocked++; if (c) c->blocked++; }
-    else {
+    if (blocked) {
+      buildBlocked(qend, qtype);
+      dnsServer.beginPacket(cip, cport);
+      dnsServer.write(buf, qend + (qtype == 1 ? 16 : 0));
+      dnsServer.endPacket();
+      totalBlocked++;
+      if (c) c->blocked++;
+    } else {
       forwardUpstream(qlen, qend, cip, cport);
       totalAllowed++;
       if (c) c->allowed++;
     }
+    pollDnsResponses();
   }
-  pollDnsResponses();
   dnsRetryPending();
   pollDnsProbe();
   return did;
@@ -722,41 +727,11 @@ static void handleStats() {
                         (unsigned)((up % 3600) / 60));
   const esp_partition_t* runPart = esp_ota_get_running_partition();
   const char* slot = runPart ? runPart->label : "";
-  const esp_partition_t* otaData = esp_partition_find_first(
-      ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_OTA, nullptr);
-  String app0State = "missing";
-  if (otaData) {
-    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-    if (esp_ota_get_state_partition(otaData, &state) == ESP_OK) {
-      switch (state) {
-        case ESP_OTA_IMG_NEW: app0State = "new"; break;
-        case ESP_OTA_IMG_PENDING_VERIFY: app0State = "pending-verify"; break;
-        case ESP_OTA_IMG_VALID: app0State = "valid"; break;
-        case ESP_OTA_IMG_INVALID: app0State = "invalid"; break;
-        case ESP_OTA_IMG_ABORTED: app0State = "aborted"; break;
-        default: app0State = "undefined"; break;
-      }
-    }
-  }
-  String dnsJson;
-  for (uint8_t i = 0; i < upstreamCount; i++) {
-    if (i) dnsJson += ",";
-    uint32_t requested = upstreamList[i].requested;
-    uint32_t answered = upstreamList[i].answered;
-    uint8_t rate = requested ? (uint8_t)((answered * 100 + requested / 2) / requested) : 0;
-    dnsJson += "{\"ip\":\"" + upstreamList[i].ip.toString() + "\",\"ms\":" +
-               String(upstreamList[i].lastSuccess ? upstreamList[i].lastMs : 0) +
-               ",\"ok\":" + String(upstreamList[i].lastSuccess ? "true" : "false") +
-               ",\"req\":" + String(requested) +
-               ",\"ans\":" + String(answered) +
-               ",\"used\":" + String(upstreamList[i].used) +
-               ",\"rate\":" + String(rate) + "}";
-  }
   String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
              ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
              ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
              ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
-             ",\"dnsText\":\"" + jesc(upstreamConfigText()) + "\",\"dnsList\":[" + dnsJson + "]" +
+
              ",\"staticIp\":\"" + (staticIpEnabled ? staticIp.toString() : String("")) + "\"" +
              ",\"staticMask\":\"" + (staticIpEnabled ? staticMask.toString() : String("")) + "\"" +
              ",\"staticGw\":\"" + (staticIpEnabled ? staticGw.toString() : String("")) + "\"" +
@@ -769,7 +744,6 @@ static void handleStats() {
              ",\"defcreds\":" + ((webPass == "CHANGE_ME_WEB_PASSWORD" || otaPass == "CHANGE_ME_OTA_PASSWORD") ? "true" : "false") +
              ",\"ver\":\"" + jesc(FW_VERSION) + "\",\"build\":\"" + jesc(FW_BUILD) +
              "\",\"chip\":\"" + jesc(ESP.getChipModel()) + "\",\"slot\":\"" + jesc(slot) +
-             "\",\"app0\":\"" + jesc(app0State) + "\"" +
              ",\"clients\":[";
   for (int i = 0; i < numClients; i++) { Dev& c = clients[i]; IPAddress ip(c.ip);
     j += (i ? "," : ""); j += "{\"ip\":\"" + ip.toString() + "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed + ",\"banned\":" + (c.banned?"true":"false") + "}"; }
@@ -1211,6 +1185,9 @@ void setup() {
     } else {
       String raw = web.hasArg("ips") ? web.arg("ips") : web.arg("ip");
       raw.replace(',', '\n');
+      raw.replace(';', '\n');
+      raw.replace(' ', '\n');
+      raw.replace('\t', '\n');
       upstreamMode = UP_CUSTOM;
       upstreamCountSaved = 0;
       bool first = true;
