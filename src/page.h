@@ -56,6 +56,11 @@ header{
   margin:0 0 14px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);
   background:rgba(255,255,255,.025);font-size:12px;color:var(--dim);
 }
+.fwstats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:10px 0 14px}
+.fwstats>div{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.fwstats span{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
+.fwstats b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:760px){.fwstats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .fwmeta b{color:var(--fg);font-weight:650}
 .fwmeta .mono{color:var(--blue);font-size:12px}
 .fwmeta .sep{color:var(--dim-2)}
@@ -239,6 +244,13 @@ footer{margin:22px 2px 0;font-size:11.5px;color:var(--dim-2);text-align:center}
     <h2>Firmware</h2>
     <p class=desc>Upload a local build, or pull one from a URL.</p>
     <div class=fwmeta id=fwinfo>Loading version…</div>
+    <div class=fwstats id=fwstats>
+      <div><span>Version</span><b id=fwverinfo>—</b></div>
+      <div><span>Chip</span><b id=fwchip>—</b></div>
+      <div><span>OTA slot</span><b id=fwslot>—</b></div>
+      <div><span>app0</span><b id=fwapp0>—</b></div>
+      <div><span>Clients</span><b id=fwclients>—</b></div>
+    </div>
     <div class=form-row>
       <div class=field><label>Local image</label><input type=file id=fwb accept=.bin></div>
       <button class="btn primary" onclick="document.getElementById('fwf').requestSubmit()">Flash</button>
@@ -381,9 +393,15 @@ async function load(){
 
   q('host').textContent='@ '+s.ip;
   q('ver').textContent=[s.ver,s.chip,s.slot].filter(Boolean).join(' · ');
-  q('fwinfo').innerHTML=s.ver
+  const fwInfo = s.ver
     ? `Current <b class=mono>${esc(s.ver)}</b><span class=sep>|</span>${esc(s.chip||'')}${s.slot?' · '+esc(s.slot):''}${s.build?'<span class=sep>|</span>built '+esc(s.build):''}`
     : 'Version info unavailable (older firmware)';
+  q('fwinfo').innerHTML=fwInfo;
+  q('fwverinfo').textContent=s.ver||'—';
+  q('fwchip').textContent=s.chip||'—';
+  q('fwslot').textContent=s.slot||'—';
+  q('fwapp0').textContent=s.app0||'—';
+  q('fwclients').textContent=String((s.clients||[]).length);
   q('credwarn').style.display=s.defcreds?'flex':'none';
 
   const on=s.blocking!==false;
